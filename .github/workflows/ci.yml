@@ -1,5 +1,14 @@
 name: CI
 
+# The canonical pipeline, from mini-app-polis/.github at its current major
+# (that repository's README, "The canonical pipeline"), with this
+# repository's inputs: python-service, deployed as one AWS Lambda behind its
+# SQS queue. Every stage is a job of this one run, so the run's graph shows
+# every stage of a commit with its result.
+#
+# The Lambda is the production function and there is no development one,
+# so no lambda-function-name-development is passed: on dev a commit is
+# tested and built, and deploy and verify skip development and say so.
 on:
   push:
     branches: [main, dev]
@@ -8,119 +17,36 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  # Delegates to the fleet's shared security workflow: gitleaks over full
-  # history, the dependency audit against the resolved set, and semgrep.
-  security:
-    uses: mini-app-polis/.github/.github/workflows/security.yml@v3
-    with:
-      language: python
-      package-manager: uv
-
-  # Lock check, lint, format, coverage and typecheck, from the shared
-  # workflow so every cog's `test` stage is the same stage (CD-026). It is
-  # the union of what the cogs ran inline, so adopting it loses nothing —
-  # the CD-020 lock check this job used to spell out is in there.
-  test:
-    uses: mini-app-polis/.github/.github/workflows/python-test.yml@v3
-    with:
-      # The Lambda runtime's Python: infra's runtime for this function,
-      # and the deploy job's python-version below.
-      python-version: "3.14"
-      # TEST-006: coverage measured on every run, reported in the terminal.
-      pytest-args: "--cov=rotator_cog --cov-report=term-missing"
-      # TEST-012: every Python repo typechecks in CI, against its [tool.mypy].
-      typecheck: "uv run mypy src/"
-      # No terraform-dir: the cog's infra is declared in mini-app-polis/infra,
-      # as for the other Lambda cogs.
-
-  release:
-    name: Release
-    needs: [test, security]
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+  # The pipeline's stages ask for these, and GitHub checks a reusable
+  # workflow's permissions before any job's `if`; each stage is granted
+  # only its own.
+  pipeline:
     permissions:
       contents: write
       issues: write
       pull-requests: write
-    outputs:
-      tag: ${{ steps.released.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      # uv + Python are required by the @semantic-release/exec step.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-      - name: Set up Python
-        run: uv python install 3.14
-      - name: Install dependencies
-        run: uv sync --all-extras
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-
-      # VER-006: semantic-release and its plugins from the fleet's shared lockfile.
-      - name: Release
-        uses: mini-app-polis/.github/.github/actions/semantic-release@v3
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      # semantic-release tags the release commit it leaves at HEAD. No tag
-      # there means this run released nothing — but a re-run of a release
-      # that failed after pushing its tag (attempt 1 of 2.3.0) releases
-      # nothing either, while the tag it should deploy sits on main's tip,
-      # one commit past the merge this run checked out. So: the tag at HEAD,
-      # else the tag on main's tip when that tip is a release commit whose
-      # parent is this run's commit. Anything else deploys nothing.
-      - name: Record the release tag
-        id: released
-        run: |
-          tag="$(git tag --points-at HEAD --list 'v*' | head -n1)"
-          if [ -z "$tag" ]; then
-            git fetch --quiet --tags origin main
-            tip="$(git rev-parse FETCH_HEAD)"
-            if [ "$(git rev-parse "$tip^")" = "$GITHUB_SHA" ]; then
-              tag="$(git tag --points-at "$tip" --list 'v*' | head -n1)"
-            fi
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-  # The Lambda worker, deployed here as a job: a release published
-  # with GITHUB_TOKEN starts no workflows, so `on: release` would never fire
-  # and the Lambda would drift behind main.
-  deploy:
-    needs: release
-    if: needs.release.outputs.tag != ''
-    permissions:
       id-token: write
-      contents: read
-    uses: mini-app-polis/.github/.github/workflows/lambda-deploy.yml@v3
+      packages: write
+      statuses: write
+    uses: mini-app-polis/.github/.github/workflows/pipeline.yml@v3
     with:
-      ref: ${{ needs.release.outputs.tag }}
-      # These three match the function declared in mini-app-polis/infra; the
-      # deploy refuses a function whose architecture differs.
-      handler: rotator_cog.worker.lambda_handler
-      architecture: arm64
+      profile: python-service
       python-version: "3.14"
-      role-arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-      region: ${{ vars.AWS_REGION }}
-      function-name: ${{ vars.AWS_FUNCTION_NAME }}
-
-  # Conformance is graded on every push to main once CI passes, before the
-  # release (CD-031), so a promotion that cuts no release (docs or chore
-  # commits only) is graded too. Nothing waits for the answer: the job
-  # reports whether the request landed, never what was found.
-  evaluate:
-    needs: [test, security]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    uses: mini-app-polis/.github/.github/workflows/evaluate.yml@v3
-    secrets:
-      api-key: ${{ secrets.CI_VALIDATOR_API_KEY }}
+      # The unit stage runs tests/unit alone (pyproject's testpaths lists
+      # tests/integration too, for a local `uv run pytest` of everything);
+      # pyproject's coverage floor is for the whole suite, which the
+      # integration stage runs (tests/integration plus tests/unit here), so
+      # the floor gates there.
+      unit-pytest-args: "tests/unit --cov=src --cov-report=term-missing --cov-fail-under=0"
+      integration-pytest-args: "tests/unit --cov=src --cov-report=term-missing"
+      # These match the function declared in mini-app-polis/infra; the
+      # deploy refuses an artifact built for anything else.
+      lambda-handler: rotator_cog.worker.lambda_handler
+      lambda-architecture: arm64
+      aws-role-arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      aws-region: ${{ vars.AWS_REGION }}
+      lambda-function-name: ${{ vars.AWS_FUNCTION_NAME }}
+    # The promote App's credentials for the release, the evaluation key and
+    # the errors channel's webhook, which the pipeline passes to its stages.
+    secrets: inherit
