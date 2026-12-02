@@ -1,3 +1,15 @@
+# [1.27.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.26.7...v1.27.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.14.4 ([bf4129e](https://github.com/mini-app-polis/rotator-cog/commit/bf4129ec230bd9df22fff4870e23fa3883f10ff5))
+
+
+### Features
+
+* **ci:** call the canonical pipeline's pipeline.yml as a thin caller, deploying the Lambda in the production environment ([328435e](https://github.com/mini-app-polis/rotator-cog/commit/328435ebd41c67c6b750fb9132c2919e449a935e))
+
 ## [1.26.7](https://github.com/mini-app-polis/rotator-cog/compare/v1.26.6...v1.26.7) (2026-11-23)
 
 
