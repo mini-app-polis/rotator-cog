@@ -1,3 +1,15 @@
+## [1.27.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.27.0...v1.27.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.14.5 ([fce3b04](https://github.com/mini-app-polis/rotator-cog/commit/fce3b040916372890e0f4911224f0014a2d923d3))
+* **deps:** bump miniapppolis-common-utils to 9.15.0 ([7b56803](https://github.com/mini-app-polis/rotator-cog/commit/7b56803afccd45a5c6a9b958a5b4638275c14e43))
+* **deps:** bump miniapppolis-common-utils to 9.15.1 ([373195f](https://github.com/mini-app-polis/rotator-cog/commit/373195fb22c27b8f096f8d711aab92cea76b853d))
+* **deps:** bump miniapppolis-common-utils to 9.16.0 ([ef3850a](https://github.com/mini-app-polis/rotator-cog/commit/ef3850a735f7293de4d566383a638bafe61c22f9))
+* **deps:** bump miniapppolis-common-utils to 9.16.1 ([64cc344](https://github.com/mini-app-polis/rotator-cog/commit/64cc3445f51b4aca5b1841d626c70a0a3d1110bf))
+* **deps:** patch vulnerable dependencies (filelock) ([96a03ad](https://github.com/mini-app-polis/rotator-cog/commit/96a03ad9aa653c85597e7219d498c26d48ad735a))
+
 # [1.27.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.26.7...v1.27.0) (2026-12-02)
 
 
