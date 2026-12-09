@@ -1,3 +1,11 @@
+## [1.27.2](https://github.com/mini-app-polis/rotator-cog/compare/v1.27.1...v1.27.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.17.0 ([6322f1b](https://github.com/mini-app-polis/rotator-cog/commit/6322f1b6d49dace07d2cb1b9a254984c8e5def87))
+* **deps:** bump miniapppolis-common-utils to 9.17.1 ([8bfd6f9](https://github.com/mini-app-polis/rotator-cog/commit/8bfd6f941618478babfea0f55898017c849f78d3))
+
 ## [1.27.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.27.0...v1.27.1) (2026-12-07)
 
 
