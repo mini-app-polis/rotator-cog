@@ -1,3 +1,11 @@
+## [1.27.4](https://github.com/mini-app-polis/rotator-cog/compare/v1.27.3...v1.27.4) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.17.4 ([bb1366a](https://github.com/mini-app-polis/rotator-cog/commit/bb1366a0004d4a1f20dc25b82e116d20a9a79321))
+* **sweep:** include the doppler run wrapper in rotation task commands and name exact tokens in the inventory ([8eb1992](https://github.com/mini-app-polis/rotator-cog/commit/8eb1992dd080b000a001fcb8eabcb42e34d69dec))
+
 ## [1.27.3](https://github.com/mini-app-polis/rotator-cog/compare/v1.27.2...v1.27.3) (2026-12-10)
 
 
