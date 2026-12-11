@@ -125,6 +125,13 @@ NEW_SECRET_SETTLES = timedelta(days=7)
 #: Names Doppler adds to every config.
 DOPPLER_OWN = frozenset({"DOPPLER_PROJECT", "DOPPLER_CONFIG", "DOPPLER_ENVIRONMENT"})
 
+#: How a person runs rotate.py: it reads the owner API key from Doppler's
+#: owner-session project, whichever config the secret being rotated is in.
+ROTATE = (
+    "doppler run --project owner-session --config prd -- "
+    "uv run scripts/rotate.py rotate"
+)
+
 
 class SweepApi(Protocol):
     """The API reads a sweep makes: the API, or a fake in a test."""
@@ -373,7 +380,7 @@ def task_for(
     due: ManualDue, entry: Mapping[str, Any], config: str
 ) -> TaskCreateRequest:
     """The task asking a person to rotate ``due``: how, never a value."""
-    command = f"uv run scripts/rotate.py rotate {due.name} --reason scheduled"
+    command = f"{ROTATE} {due.name} --reason scheduled"
     if config != "prd":
         command += f" --config {config}"
     lines = [
@@ -486,10 +493,7 @@ def incident_task_for(
     incident task and an ordinary cycle task for the secret can both be
     open: one rotation closes both.
     """
-    command = (
-        f"uv run scripts/rotate.py rotate {name} --compromised "
-        f"--reason incident-{incident_id}"
-    )
+    command = f"{ROTATE} {name} --compromised --reason incident-{incident_id}"
     if config != "prd":
         command += f" --config {config}"
     lines = [
@@ -628,7 +632,7 @@ def change_task_for(change: SecretChange, config: str) -> TaskCreateRequest:
     """The task asking a person to record or revert an unexplained change."""
     at = change.changed_at.strftime("%Y%m%dT%H%M%SZ")
     when = change.changed_at.strftime("%Y-%m-%d %H:%M UTC")
-    record = f"uv run scripts/rotate.py rotate {change.name} --reason recorded"
+    record = f"{ROTATE} {change.name} --reason recorded"
     if config != "prd":
         record += f" --config {config}"
     lines = [

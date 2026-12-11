@@ -666,9 +666,10 @@ def test_the_task_says_how_to_rotate_and_carries_no_value() -> None:
     assert draft.title == "Rotate BREVO_API_KEY in prd"
     assert draft.labels == ["person"]
     assert draft.effort == "S" and draft.done_when and draft.constraints
-    assert "uv run scripts/rotate.py rotate BREVO_API_KEY --reason scheduled`" in (
-        draft.body or ""
-    )
+    assert (
+        "`doppler run --project owner-session --config prd -- "
+        "uv run scripts/rotate.py rotate BREVO_API_KEY --reason scheduled`"
+    ) in (draft.body or "")
     assert "Brevo > SMTP & API > API keys > Generate" in (draft.body or "")
     assert "Brevo > delete the old key" in (draft.body or "")
 

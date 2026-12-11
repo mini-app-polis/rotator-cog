@@ -311,6 +311,7 @@ def test_a_task_carries_the_command_steps_and_revoke() -> None:
     assert task.source == "secret-rotation"
     assert task.external_id == f"secret-rotation.dev.GITHUB_DASHBOARD_TOKEN.{INCIDENT}"
     assert (
+        "doppler run --project owner-session --config prd -- "
         "uv run scripts/rotate.py rotate GITHUB_DASHBOARD_TOKEN --compromised "
         f"--reason incident-{INCIDENT} --config dev"
     ) in body
