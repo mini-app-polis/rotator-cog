@@ -1,3 +1,15 @@
+# [1.28.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.27.4...v1.28.0) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.17.5 ([879da33](https://github.com/mini-app-polis/rotator-cog/commit/879da33f5316798baded6b6d1b21ff669acc5403))
+
+
+### Features
+
+* **inventory:** add DISCORD_BOT_TOKEN for the task-filing Discord application ([fde7201](https://github.com/mini-app-polis/rotator-cog/commit/fde72014d8e40d8a513b11f202cf814e57aeac3f))
+
 ## [1.27.4](https://github.com/mini-app-polis/rotator-cog/compare/v1.27.3...v1.27.4) (2026-12-11)
 
 
