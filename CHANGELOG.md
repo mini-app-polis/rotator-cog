@@ -1,3 +1,10 @@
+# [1.29.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.28.1...v1.29.0) (2026-12-13)
+
+
+### Features
+
+* **inventory:** add DOPPLER_TOKEN_TERRAFORM for infra's Doppler apply ([c6aa6e3](https://github.com/mini-app-polis/rotator-cog/commit/c6aa6e3e330efb8ce9a5fa9e68f58b779427b056))
+
 ## [1.28.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.28.0...v1.28.1) (2026-12-12)
 
 
