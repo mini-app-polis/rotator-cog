@@ -1,3 +1,18 @@
+# [1.30.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.29.0...v1.30.0) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.18.1 ([73fb2ef](https://github.com/mini-app-polis/rotator-cog/commit/73fb2ef8a838596bc08e4133a15d7753e44a5b1a))
+* **deps:** bump miniapppolis-common-utils to 9.18.2 ([3727598](https://github.com/mini-app-polis/rotator-cog/commit/37275985672979cf28781210197bc6d9d3cee8fa))
+* **deps:** bump miniapppolis-common-utils to 9.19.0 ([2dfb891](https://github.com/mini-app-polis/rotator-cog/commit/2dfb891a24697f496366f860a9272f781dadc990))
+
+
+### Features
+
+* **inventory:** add the ADR-0020 cogs' keys (music-catalog-cog, music-history-cog, deejaytools-worker-cog) ([d35897c](https://github.com/mini-app-polis/rotator-cog/commit/d35897ceab0a86dee2b1b21dea47660a378d3224))
+* **inventory:** add the pull request reviewer's API key and Anthropic workspace key ([bdc39ed](https://github.com/mini-app-polis/rotator-cog/commit/bdc39edc60b041cae3755acc64ca074721233c98))
+
 # [1.29.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.28.1...v1.29.0) (2026-12-13)
 
 
