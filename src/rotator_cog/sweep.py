@@ -22,23 +22,32 @@ Infra's schedule sends one ``rotation.sweep`` per config each day. A sweep:
    key is still live is not rotated again: a second handover would cut its
    callers off. A latest rotation that failed is reported, not retried: it
    needs a person.
-3. **Asks for a task per due manual secret.** A secret minted in a
-   provider's console cannot be rotated here, so when one is due (never
-   rotated, past its cadence, or its last check failed) the sweep asks the
-   task manager for one task telling a person how: the rotate.py command,
-   the steps and the revoke, never a value. The task's key names the
-   rotation it follows, so a daily sweep asks for the same task until the
-   secret is rotated. A secret held outside Doppler (``configs: []``) is
-   asked for by the prd sweep. One run asks for at most the task limit
+3. **Asks for a task per provider with a manual secret due.** A secret
+   minted in a provider's console cannot be rotated here, so when one is due
+   (never rotated, past its cadence, or its last check failed) the sweep asks
+   the task manager for one task for its provider, covering all of the
+   provider's manual secrets in both configs, so a person signs in to the
+   console once: the one ``rotate.py rotate --provider`` command, the steps
+   and the revoke of each, never a value. Rotating a secret early is fine.
+   The task's key names the provider and the rotation it follows, whichever
+   config's sweep asks, so a daily sweep of either asks for the same task
+   until the provider's secrets are rotated. A secret held outside Doppler
+   (``configs: []``) belongs to prd. One run asks for at most the task limit
    (``ROTATOR_SWEEP_TASK_LIMIT``, default 3): the most overdue first (never
    rotated, then the oldest latest rotation), then the lowest tier, then by
    name. The rest are reported as due but not yet asked. Asking again for a
    task that exists creates nothing, so at most that many are open at once,
    and the next are asked for as those are rotated.
 
+   Once all of a provider's secrets are rotated together, the provider's
+   task is sent an update, under the key prefix
+   ``secret-rotation.provider.<provider>.``, in the same form as below with
+   a line for each secret.
+
    Each manual secret it looks after that has a latest rotation is also
    sent to its task as an update, every day: under the key prefix
-   ``secret-rotation.<config>.<name>.``, to Review, with the comment
+   ``secret-rotation.<config>.<name>.`` (where an incident task for it is),
+   to Review, with the comment
    ``Rotated <ISO timestamp>; verification <ok|failed|unchecked>``, then
    ``Old value retired <ISO timestamp>`` once the old value is recorded as
    gone and, for a failed rotation, a line naming the task that follows it.
@@ -72,7 +81,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 from mini_app_polis.api import KaianoApiClient
 from mini_app_polis.api.contract import (
@@ -86,6 +95,7 @@ from mini_app_polis.api.contract import (
 )
 
 from . import doppler as doppler_mod
+from . import entries
 
 #: A previous key is retired once nothing has used it for this long.
 QUIET_BEFORE_RETIRING = timedelta(hours=24)
@@ -300,30 +310,21 @@ def task_limit(raw: str | None) -> int:
     return limit if limit >= 1 else TASK_LIMIT_DEFAULT
 
 
-def most_overdue_first(due: Iterable[ManualDue]) -> list[ManualDue]:
+_Due = TypeVar("_Due", "ManualDue", "ProviderDue")
+
+
+def most_overdue_first(due: Iterable[_Due]) -> list[_Due]:
     """``due`` in the order the sweep asks for tasks.
 
     Never rotated first, then the oldest latest rotation, then the lowest
     tier, then by name.
     """
 
-    def order(d: ManualDue) -> tuple[bool, float, int, str]:
+    def order(d: _Due) -> tuple[bool, float, int, str]:
         minted = d.last.timestamp() if d.last is not None else 0.0
         return (d.last is not None, minted, d.tier, d.name)
 
     return sorted(due, key=order)
-
-
-def held_for_sweep(entry: Mapping[str, Any], config: str) -> bool:
-    """Whether ``config``'s sweep looks after ``entry``.
-
-    An entry held outside Doppler (``configs: []``) is recorded under prd,
-    so the prd sweep looks after it.
-    """
-    configs = entry.get("configs")
-    if configs is None:
-        return config == "prd"
-    return config in configs or (not configs and config == "prd")
 
 
 def manual_due(
@@ -337,7 +338,7 @@ def manual_due(
     cadence = timedelta(days=int(inventory["cadence_days"]["manual"]))
     out: list[ManualDue] = []
     for name, entry in sorted(inventory["secrets"].items()):
-        if entry.get("kind") != "manual" or not held_for_sweep(entry, config):
+        if entry.get("kind") != "manual" or not entries.held_in(entry, config):
             continue
         last = latest.get(name)
         tier = int(entry.get("tier", 3))
@@ -376,38 +377,106 @@ def manual_due(
     return out
 
 
-def task_for(
-    due: ManualDue, entry: Mapping[str, Any], config: str
+@dataclass(frozen=True)
+class ProviderDue:
+    """A provider with a manual secret due: all its manual secrets rotate
+    together, so a person signs in to its console once."""
+
+    #: The provider, as the inventory names it.
+    name: str
+    #: Names the rotation this one follows: the most overdue due secret's.
+    cycle: str
+    why: str
+    #: Every manual secret of the provider as (name, config), in both configs.
+    members: tuple[tuple[str, str], ...]
+    #: When the most overdue due secret was last rotated; None if never.
+    last: datetime | None = None
+    #: The lowest tier among the due secrets.
+    tier: int = 3
+
+
+def provider_key(provider: str) -> str:
+    """The prefix of a provider's rotation tasks' keys, whichever config asks."""
+    return f"secret-rotation.provider.{provider}."
+
+
+def provider_due(
+    inventory: Mapping[str, Any],
+    latest_by_config: Mapping[str, Mapping[str, RotationEvent]],
+    config: str,
+    *,
+    now: datetime,
+) -> list[ProviderDue]:
+    """The providers ``config``'s sweep should ask a person to rotate.
+
+    A provider is due when any of its manual secrets is, in either config.
+    The key is the same whichever config's sweep asks, so the two make one
+    task. ``config``'s sweep asks for the providers it has a due secret for.
+    """
+    due_members: dict[tuple[str, str], ManualDue] = {}
+    for cfg in entries.CONFIGS:
+        for d in manual_due(inventory, latest_by_config.get(cfg, {}), cfg, now=now):
+            due_members[(d.name, cfg)] = d
+    out: list[ProviderDue] = []
+    for provider, members in sorted(entries.manual_by_provider(inventory).items()):
+        due = [due_members[m] for m in members if m in due_members]
+        if not any(m in due_members and m[1] == config for m in members):
+            continue
+        lead = most_overdue_first(due)[0]
+        out.append(
+            ProviderDue(
+                provider,
+                lead.cycle,
+                f"{lead.name}: {lead.why}",
+                tuple(members),
+                last=lead.last,
+                tier=min(d.tier for d in due),
+            )
+        )
+    return out
+
+
+def provider_task_for(
+    due: ProviderDue, inventory: Mapping[str, Any]
 ) -> TaskCreateRequest:
-    """The task asking a person to rotate ``due``: how, never a value."""
-    command = f"{ROTATE} {due.name} --reason scheduled"
-    if config != "prd":
-        command += f" --config {config}"
+    """The task asking a person to rotate all of a provider's manual secrets
+    in one rotate.py run: how, never a value."""
+    command = f"{ROTATE} --provider {due.name} --reason scheduled"
+    secrets = ", ".join(f"{n} in {c}" for n, c in due.members)
     lines = [
-        f"{due.why} It is minted in a provider's console, so rotator-cog "
-        "cannot rotate it itself.",
+        f"{due.why} They are minted in {due.name}'s console, so rotator-cog "
+        "cannot rotate them itself; they rotate together so you sign in once.",
         "",
         f"Run from a rotator-cog checkout: `{command}`",
-        "It prints the steps, takes the new value at a hidden prompt, writes "
-        "it where the inventory says, and records the rotation.",
+        "It rotates every manual secret of the provider in both configs: it "
+        "prints the steps, takes each new value at a hidden prompt, writes it "
+        "where the inventory says, and records the rotations. A value that "
+        "arrives as a file goes in with `--value-file NAME=PATH`.",
         "",
-        f"Steps: {entry.get('steps', 'see the provider console')}",
-        f"Revoke: {entry.get('revoke', 'revoke the old value at the provider')}",
+        f"Secrets: {secrets}",
     ]
-    if entry.get("can"):
-        lines.append(f"What it can do: {entry['can']}")
+    for name in dict.fromkeys(n for n, _ in due.members):
+        entry = inventory["secrets"][name]
+        lines += [
+            "",
+            f"{name}",
+            f"Steps: {entry.get('steps', 'see the provider console')}",
+            f"Revoke: {entry.get('revoke', 'revoke the old value at the provider')}",
+        ]
+        if entry.get("can"):
+            lines.append(f"What it can do: {entry['can']}")
     return TaskCreateRequest(
         source="secret-rotation",
-        external_id=f"secret-rotation.{config}.{due.name}.{due.cycle}",
+        external_id=f"{provider_key(due.name)}{due.cycle}",
         draft=TaskDraft(
-            title=f"Rotate {due.name} in {config}",
+            title=f"Rotate {due.name}'s manual secrets",
             done_when=(
-                f"`{command}` has recorded a rotation of {due.name} in "
-                f"{config}, and the old value is revoked."
+                f"`{command}` has recorded a rotation of {secrets}, and the "
+                "old values are revoked."
             ),
             constraints=(
-                "The new value goes in only at rotate.py's hidden prompt: "
-                "never into a chat, a ticket or a file."
+                "Values go in only at rotate.py's hidden prompt or with "
+                "--value-file: never into a chat or a ticket."
             ),
             effort="S",
             body="\n".join(lines),
@@ -468,11 +537,88 @@ def rotation_updates(
     since = now - UPDATE_LOOKBACK
     out: list[tuple[str, TaskUpdateRequest]] = []
     for name, entry in sorted(inventory["secrets"].items()):
-        if entry.get("kind") != "manual" or not held_for_sweep(entry, config):
+        if entry.get("kind") != "manual" or not entries.held_in(entry, config):
             continue
         last = latest.get(name)
         if last is not None and last.recorded_at >= since:
             out.append((name, update_for(last, config)))
+    return out
+
+
+#: Secrets of one provider rotated in one run are minted within this long of
+#: each other; a provider's task hears of them only then, not when one of
+#: them was rotated on its own.
+ROTATED_TOGETHER = timedelta(days=1)
+
+
+def provider_updates(
+    inventory: Mapping[str, Any],
+    latest_by_config: Mapping[str, Mapping[str, RotationEvent]],
+    config: str,
+    *,
+    now: datetime,
+) -> list[tuple[str, TaskUpdateRequest]]:
+    """(Provider, update) for each provider with a manual secret held in
+    ``config`` whose secrets, in both configs, were all rotated together and
+    the API recorded one of them within :data:`UPDATE_LOOKBACK` of ``now``.
+
+    The key is the provider's prefix, so the task manager finds its open
+    task. The first line carries the oldest rotation's time and the verdict
+    over all of them; ``Old value retired`` appears once every old value is
+    recorded as gone. A failed rotation names the task that follows it.
+    """
+    since = now - UPDATE_LOOKBACK
+    out: list[tuple[str, TaskUpdateRequest]] = []
+    for provider, members in sorted(entries.manual_by_provider(inventory).items()):
+        if not any(cfg == config for _, cfg in members):
+            continue
+        events = [latest_by_config.get(cfg, {}).get(name) for name, cfg in members]
+        if any(e is None for e in events):
+            continue
+        found: list[RotationEvent] = [e for e in events if e is not None]
+        oldest = min(e.minted for e in found)
+        if max(e.minted for e in found) - oldest > ROTATED_TOGETHER:
+            continue
+        if max(e.recorded_at for e in found) < since:
+            continue
+        verdicts = {e.verification for e in found}
+        verdict = (
+            "failed"
+            if "failed" in verdicts
+            else "unchecked"
+            if "unchecked" in verdicts
+            else "ok"
+        )
+        lines = [f"Rotated {oldest.isoformat()}; verification {verdict}"]
+        if all(e.retired is not None for e in found):
+            retired = max(e.retired for e in found if e.retired is not None)
+            lines.append(f"Old value retired {retired.isoformat()}")
+        if verdict == "failed":
+            day = min(e.minted for e in found if e.verification == "failed").date()
+            lines.append(
+                f"The rotation failed; {provider_key(provider)}failed-{day.isoformat()}"
+                " follows it."
+            )
+        for (name, cfg), e in zip(members, found, strict=True):
+            lines.append(
+                f"- {name} in {cfg}: rotated {e.minted.isoformat()}; verification "
+                f"{e.verification}; "
+                + (
+                    f"old value retired {e.retired.isoformat()}"
+                    if e.retired is not None
+                    else "old value not yet retired"
+                )
+            )
+        out.append(
+            (
+                provider,
+                TaskUpdateRequest(
+                    external_id=provider_key(provider),
+                    comment="\n".join(lines),
+                    section=ROTATED_SECTION,
+                ),
+            )
+        )
     return out
 
 

@@ -1217,8 +1217,27 @@ def run_sweep(
 
         # 3. A task for each of the most overdue manual secrets, up to the
         # limit: a person rotates it.
-        manual = sweep_mod.most_overdue_first(
-            sweep_mod.manual_due(inventory, latest, config, now=at)
+        # A provider's manual secrets rotate together, in both configs, so the
+        # task is the provider's and needs both configs' records.
+        latest_by_config: dict[str, dict[str, Any]] = {config: latest}
+        for other in entries.CONFIGS:
+            if other == config:
+                continue
+            try:
+                latest_by_config[other] = {e.name: e for e in api.latest(other)}
+            except Exception as exc:  # noqa: BLE001 — the rest of the sweep still counts
+                report.issue(
+                    "rotation record not read; no provider task asked",
+                    other,
+                    detail=str(exc)[:500],
+                )
+        grouped = set(latest_by_config) == set(entries.CONFIGS)
+        manual = (
+            sweep_mod.most_overdue_first(
+                sweep_mod.provider_due(inventory, latest_by_config, config, now=at)
+            )
+            if grouped
+            else []
         )
         report.count("manual_due", len(manual))
         asking = _switched_on(SWEEP_TASKS_VAR)
@@ -1228,7 +1247,8 @@ def run_sweep(
             # the first few items of a reason.
             held = ", ".join(due.name for due in manual[limit:])
             report.notice(
-                f"manual secrets due, task not yet asked (a sweep asks for {limit})",
+                f"providers with manual secrets due, task not yet asked "
+                f"(a sweep asks for {limit})",
                 f"{held} in {config}",
             )
             manual = manual[:limit]
@@ -1236,12 +1256,12 @@ def run_sweep(
             label = f"{due.name} in {config}"
             if not asking:
                 report.note(
-                    f"manual secret due, no task asked: {SWEEP_TASKS_VAR} is off", label
+                    f"manual secret due, no task asked: {SWEEP_TASKS_VAR} is off",
+                    label,
                 )
                 continue
-            entry = inventory["secrets"][due.name]
             try:
-                api.request_task(sweep_mod.task_for(due, entry, config))
+                api.request_task(sweep_mod.provider_task_for(due, inventory))
             except Exception as exc:  # noqa: BLE001 — one refusal must not stop the rest
                 report.issue(
                     "rotation task not asked for", label, detail=str(exc)[:500]
@@ -1257,6 +1277,18 @@ def run_sweep(
                 inventory, latest, config, now=at
             ):
                 label = f"{name} in {config}"
+                try:
+                    api.update_task(update)
+                except Exception as exc:  # noqa: BLE001 — one refusal must not stop the rest
+                    report.issue(
+                        "rotation update not sent", label, detail=str(exc)[:500]
+                    )
+                    continue
+                report.updated("rotation update sent", label)
+            for provider, update in sweep_mod.provider_updates(
+                inventory, latest_by_config, config, now=at
+            ):
+                label = f"{provider} in {config}"
                 try:
                     api.update_task(update)
                 except Exception as exc:  # noqa: BLE001 — one refusal must not stop the rest

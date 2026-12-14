@@ -10,6 +10,7 @@
     uv run scripts/rotate.py rotate NAME [NAME ...] --reason TEXT [--compromised] [--config prd] [--dry-run]
     uv run scripts/rotate.py rotate --tier 1 --kind machine-key --reason TEXT ...
     uv run scripts/rotate.py rotate NAME --value-file PATH --reason TEXT [--config prd]
+    uv run scripts/rotate.py rotate --provider PROVIDER --reason TEXT [--value-file NAME=PATH ...]
 
 secrets/inventory.yaml says what each secret is and how to rotate it. The
 API keeps the record: one event per rotation, written here through
@@ -25,7 +26,11 @@ commands run under `doppler run`, so the value reaches them as an
 environment variable. A value the provider hands over as a file and that
 spans lines (a GitHub App's private key, a PEM) cannot be pasted at a
 one-line prompt, so --value-file reads it from the file the provider gave,
-for one manual secret; delete the file once it is stored.
+for one manual secret (or NAME=PATH for each of several, with --provider);
+delete the file once it is stored.
+
+--provider rotates every manual secret of one provider, in both configs, in
+one run, so a person signs in to the provider's console once.
 
 After the values are stored, the services the entries list are redeployed
 on Railway, once Railway shows the new values, as the worker does, with the
@@ -413,8 +418,69 @@ def cmd_check(args, inv) -> int:
 
 
 def cmd_rotate(args, inv) -> int:
+    named: dict[str, str] = {}
+    bare: str | None = None
+    for raw in args.value_file or []:
+        head, sep, tail = raw.partition("=")
+        if sep and head in inv["secrets"]:
+            named[head] = tail
+        elif bare is None:
+            bare = raw
+        else:
+            sys.exit("--value-file without NAME= takes one secret only")
+    if not args.provider:
+        return rotate_config(args, inv, args.config, list(args.names), named, bare)
+
+    if args.names or args.tier is not None or args.kind or args.railway_exposed:
+        sys.exit("--provider takes no names, --tier, --kind or --railway-exposed")
+    if bare is not None:
+        sys.exit("with --provider, a value file is given as --value-file NAME=PATH")
+    by_provider = entries.manual_by_provider(inv)
+    members = by_provider.get(args.provider)
+    if not members:
+        sys.exit(
+            f"no manual secrets for provider {args.provider}; providers: "
+            f"{', '.join(sorted(by_provider))}"
+        )
+    for n in named:
+        if n not in {m for m, _ in members}:
+            sys.exit(f"{n} is not a manual secret of provider {args.provider}")
+    plan = {
+        cfg: [n for n, c in members if c == cfg]
+        for cfg in entries.CONFIGS
+        if any(c == cfg for _, c in members)
+    }
+    mode = "compromised" if args.compromised else "routine"
+    print(f"{mode} rotation of every manual {args.provider} secret:")
+    for cfg, names in plan.items():
+        print(f"  {cfg}: {', '.join(names)}")
+    if not args.dry_run and not confirm("go?"):
+        return 1
+    status = 0
+    for cfg, names in plan.items():
+        status |= rotate_config(
+            args, inv, cfg, names, named, None, ask=False, provider_run=True
+        )
+    return status
+
+
+def rotate_config(
+    args,
+    inv,
+    cfg: str,
+    names: list[str],
+    named: Mapping[str, str],
+    bare: str | None,
+    *,
+    ask: bool = True,
+    provider_run: bool = False,
+) -> int:
+    """Rotate ``names`` (and what the selectors add) in Doppler ``cfg``.
+
+    ``named`` maps a secret to the file its new value is read from; ``bare``
+    is the file for the one secret selected, when it was not named.
+    """
     project = inv["doppler_project"]
-    names = list(args.names)
     if args.tier is not None or args.kind or args.railway_exposed:
         names += [
             n
@@ -427,26 +493,25 @@ def cmd_rotate(args, inv) -> int:
                 or e.get("railway")
             )
             and n not in names
-            and (
-                not e.get("configs", ["prd"])
-                or args.config in e.get("configs", ["prd"])
-            )
+            and (not e.get("configs", ["prd"]) or cfg in e.get("configs", ["prd"]))
         ]
     if not names:
         sys.exit("nothing selected")
-    chosen = {n: entry(inv, n, args.config) for n in names}
-    if args.value_file and (
-        len(chosen) != 1
-        or next(iter(chosen.values()))["kind"] not in ("manual", "provider-api")
-    ):
-        sys.exit("--value-file takes exactly one manual or provider-api secret")
+    chosen = {n: entry(inv, n, cfg) for n in names}
+    files = dict(named)
+    if bare is not None:
+        if len(chosen) != 1:
+            sys.exit("--value-file takes exactly one manual or provider-api secret")
+        files[next(iter(chosen))] = bare
+    for n in files:
+        if n not in chosen and not provider_run:
+            sys.exit(f"--value-file names {n}, which is not being rotated")
+        if n in chosen and chosen[n]["kind"] not in ("manual", "provider-api"):
+            sys.exit("--value-file takes only manual or provider-api secrets")
     for n, e in chosen.items():
-        if e["configs"] and args.config not in e["configs"]:
-            sys.exit(
-                f"{n} is not held in Doppler {args.config} (configs: {e['configs']})"
-            )
+        if e["configs"] and cfg not in e["configs"]:
+            sys.exit(f"{n} is not held in Doppler {cfg} (configs: {e['configs']})")
     mode = "compromised" if args.compromised else "routine"
-    cfg = args.config
 
     print(f"{mode} rotation, Doppler {project}/{cfg}:")
     redeploy: set[str] = set()
@@ -457,7 +522,7 @@ def cmd_rotate(args, inv) -> int:
         print(f"  then redeploy: {', '.join(sorted(redeploy))}")
     if args.dry_run:
         return 0
-    if not confirm("go?"):
+    if ask and not confirm("go?"):
         return 1
 
     done: dict[str, dict] = {}
@@ -522,8 +587,8 @@ def cmd_rotate(args, inv) -> int:
             )
             if e["configs"]:
                 value = (
-                    Path(args.value_file).expanduser().read_text()
-                    if args.value_file
+                    Path(files[n]).expanduser().read_text()
+                    if n in files
                     else getpass.getpass(f"   paste new {n} (hidden, blank to skip): ")
                 )
                 if not value.strip():
@@ -831,11 +896,19 @@ def main() -> int:
         help="only what Railway held: everything in Doppler (synced to its shared variables) "
         "and entries marked railway: true",
     )
+    pr.add_argument(
+        "--provider",
+        help="rotate every manual secret of this provider (the inventory's own "
+        "`provider` values), in every config that holds it, in this one run",
+    )
     pr.add_argument("--dry-run", action="store_true")
     pr.add_argument(
         "--value-file",
-        help="read the new value of the one manual secret named from this file "
-        "(a multi-line value such as a PEM private key); delete it afterwards",
+        action="append",
+        help="read the new value of a manual secret from this file (a multi-line "
+        "value such as a PEM private key); delete it afterwards. PATH alone for "
+        "the one secret selected; NAME=PATH, repeated, to give several (with "
+        "--provider)",
     )
 
     pv = sub.add_parser(
