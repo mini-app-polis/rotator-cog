@@ -1,3 +1,10 @@
+## [1.31.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.31.0...v1.31.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **inventory:** drop DEEJAY_COG_API_KEY, retired with deejay-cog ([2feb0a2](https://github.com/mini-app-polis/rotator-cog/commit/2feb0a225b3c45631a7eefe80aa4197da736b796))
+
 # [1.31.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.30.0...v1.31.0) (2026-12-15)
 
 
