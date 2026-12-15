@@ -1,3 +1,15 @@
+# [1.31.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.30.0...v1.31.0) (2026-12-15)
+
+
+### Bug Fixes
+
+* **inventory:** rotate GITHUB_DASHBOARD_TOKEN in prd only; dev holds a reference to it ([cf51307](https://github.com/mini-app-polis/rotator-cog/commit/cf5130716c4fa5c938efb004a6a4bf7825b86a5c))
+
+
+### Features
+
+* **sweep:** rotate every manual key for a provider together ([0b2d3cd](https://github.com/mini-app-polis/rotator-cog/commit/0b2d3cd72ec7b48bb624204c6044b8edc4b1f388))
+
 # [1.30.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.29.0...v1.30.0) (2026-12-14)
 
 
