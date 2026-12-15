@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 import rotator_cog
+from rotator_cog import entries
 
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "secrets" / "inventory.yaml"
@@ -32,6 +33,28 @@ def test_every_kind_has_a_cadence() -> None:
 def test_every_secret_has_a_tier() -> None:
     for name, entry in _inventory()["secrets"].items():
         assert isinstance(entry.get("tier"), int), f"{name} has no tier"
+
+
+def test_every_manual_secret_names_its_provider() -> None:
+    missing = [
+        name
+        for name, entry in _inventory()["secrets"].items()
+        if entry["kind"] == "manual"
+        and not (isinstance(entry.get("provider"), str) and entry["provider"].strip())
+    ]
+    assert missing == [], f"manual entries without a provider: {missing}"
+
+
+def test_every_manual_secret_is_in_exactly_one_providers_group() -> None:
+    inv = _inventory()
+    grouped = entries.manual_by_provider(inv)
+    for name, entry in inv["secrets"].items():
+        if entry["kind"] != "manual":
+            continue
+        found = [
+            p for p, members in grouped.items() if any(n == name for n, _ in members)
+        ]
+        assert found == [entry["provider"]], name
 
 
 def test_a_per_config_redeploy_names_only_configs_the_entry_is_held_in() -> None:

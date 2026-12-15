@@ -77,6 +77,7 @@ def _args(**kw: Any) -> argparse.Namespace:
         tier=None,
         kind=None,
         railway_exposed=False,
+        provider=None,
         value_file=None,
         compromised=False,
         config="prd",
