@@ -110,22 +110,34 @@ A daily sweep per config (14:00 UTC) does the rest:
   includes a machine key the API does not yet authenticate with the key
   Doppler holds (a new or renamed machine): it is rotated by a later sweep,
   once the API holds the key.
-- **Asks for a task per due manual secret**, once `ROTATOR_SWEEP_TASKS`
-  is `true` in Doppler prd. Until then it only reports which are due. A
-  manual secret is due when it has never been recorded as rotated, its
-  cadence has passed, or its last rotation was recorded as failed. The task
-  (`ROT-`, tagged `person`) gives the `rotate.py rotate` command, the steps
-  and the revoke, never a value. The sweep asks under a key naming the
-  rotation the secret follows, so it gets one task until it is rotated. A
-  secret held outside Doppler is asked for by the prd sweep. One run asks
+- **Asks for a task per provider with a manual secret due**, once
+  `ROTATOR_SWEEP_TASKS` is `true` in Doppler prd. Until then it only reports
+  which are due. A manual secret is due when it has never been recorded as
+  rotated, its cadence has passed, or its last rotation was recorded as
+  failed. When any is due, the one task (`ROT-`, tagged `person`) covers all
+  of that provider's manual secrets in both configs (the inventory's
+  `provider` field), so a person signs in to the provider's console once. It
+  gives the `rotate.py rotate --provider <provider>` command, which rotates
+  them all in one run, and the steps and the revoke of each, never a value;
+  a value that arrives as a file goes in with `--value-file NAME=PATH`.
+  Secrets of a provider share a due date from then on, because they rotate
+  together: one rotated early is fine, none is rotated later than its
+  cadence allows. Only manual secrets are grouped; machine keys, AWS access
+  keys, generated and provider-api secrets rotate on their own. The sweep
+  asks under a key naming the provider and the rotation it follows, whichever
+  config's sweep asks, so a provider gets one task until it is rotated. A
+  secret held outside Doppler belongs to prd. One run asks
   for at most `ROTATOR_SWEEP_TASK_LIMIT` tasks (default 3 when it is unset
   or not a whole number of at least 1): the most overdue first (never
   rotated, then the oldest latest rotation), then the lowest tier, then by
-  name. Every due secret beyond that is named in the run report as due but
-  not yet asked, and `manual_due` still counts them all. Asking again for a
+  name. Every due provider beyond that is named in the run report as due but
+  not yet asked. Asking again for a
   task that already exists creates nothing, so at most that many are open
-  at once, and the next are asked for as those are rotated.
-- **Sends each manual secret's new rotation to its task**, with
+  at once, and the next are asked for as those are rotated. When all of a
+  provider's secrets were rotated together, its task is sent an update under
+  `secret-rotation.provider.<provider>.` in the form below, with a line for
+  each secret.
+- **Sends each manual secret's new rotation to its incident task**, with
   `ROTATOR_SWEEP_TASKS` on: a rotation the API recorded (or wrote again,
   as when its old value is retired) in the last three days. It goes as an
   update under the key prefix

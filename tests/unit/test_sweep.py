@@ -12,7 +12,7 @@ from mini_app_polis import pipeline_status
 from mini_app_polis.api.contract import RotationEvent, SecretChange
 from test_doppler import FakeDoppler
 
-from rotator_cog import doppler, sweep, worker
+from rotator_cog import doppler, entries, sweep, worker
 
 NOW = dt.datetime(2026, 10, 25, 14, 0, tzinfo=dt.UTC)
 TOKEN = "dp.st.token-for-tests"
@@ -226,7 +226,7 @@ INVENTORY = {
             "configs": ["prd", "dev"],
             "redeploy": ["api-kaianolevine-com", "db-poller"],
         },
-        "OPENAI_API_KEY": {"kind": "manual"},
+        "OPENAI_API_KEY": {"kind": "manual", "provider": "openai"},
     },
 }
 
@@ -653,33 +653,135 @@ def test_a_secret_held_outside_doppler_is_the_prd_sweeps() -> None:
     assert names == ["DEEJAYTOOLS_CLERK_SECRET_KEY"]
 
 
-def test_the_task_says_how_to_rotate_and_carries_no_value() -> None:
+#: Two providers: clerk with a secret in both configs and one in prd, and
+#: brevo with one. A machine key naming a provider is not grouped.
+GROUPED = {
+    "cadence_days": {"manual": 365, "machine-key": 90},
+    "secrets": {
+        "CLERK_SECRET_KEY": {
+            "kind": "manual",
+            "provider": "clerk",
+            "tier": 1,
+            "configs": ["prd", "dev"],
+            "steps": "Clerk > API keys > Add new key",
+            "revoke": "Clerk > delete the old key",
+            "can": "full backend access",
+        },
+        "CLERK_WEBHOOK_SECRET": {
+            "kind": "manual",
+            "provider": "clerk",
+            "tier": 2,
+            "steps": "Clerk > Webhooks > Roll secret",
+            "revoke": "rolling invalidates the old one",
+        },
+        "BREVO_API_KEY": {
+            "kind": "manual",
+            "provider": "brevo",
+            "tier": 1,
+            "steps": "Brevo > API keys > Generate",
+            "revoke": "Brevo > delete the old key",
+        },
+        "CLERK_MACHINE_API_KEY": {
+            "kind": "machine-key",
+            "provider": "clerk",
+            "tier": 1,
+            "configs": ["prd", "dev"],
+        },
+    },
+}
+
+CLERK_MEMBERS = (
+    ("CLERK_SECRET_KEY", "dev"),
+    ("CLERK_SECRET_KEY", "prd"),
+    ("CLERK_WEBHOOK_SECRET", "prd"),
+)
+
+
+def _grouped_latest(prd: dict[str, int], dev: dict[str, int] | None = None) -> dict:
+    return {
+        "prd": {n: _manual_event(n, age_days=a) for n, a in prd.items()},
+        "dev": {n: _manual_event(n, age_days=a) for n, a in (dev or {}).items()},
+    }
+
+
+def test_one_due_secret_makes_its_provider_due_for_every_secret_in_both_configs() -> (
+    None
+):
+    # Only the prd CLERK_SECRET_KEY is past its cadence; the rest are fresh.
+    latest = _grouped_latest(
+        {"CLERK_SECRET_KEY": 400, "CLERK_WEBHOOK_SECRET": 10, "BREVO_API_KEY": 10},
+        {"CLERK_SECRET_KEY": 10},
+    )
+    (due,) = sweep.provider_due(GROUPED, latest, "prd", now=NOW)
+    assert due.name == "clerk"
+    assert sorted(due.members) == sorted(CLERK_MEMBERS)
+    assert due.cycle == "after-2025-09-20"
+
+
+def test_a_secret_never_rotated_in_dev_makes_the_provider_due_in_prd_too() -> None:
+    latest = _grouped_latest(
+        {"CLERK_SECRET_KEY": 10, "CLERK_WEBHOOK_SECRET": 10, "BREVO_API_KEY": 10}
+    )
+    (from_dev,) = sweep.provider_due(GROUPED, latest, "dev", now=NOW)
+    assert from_dev.cycle == "never"
+    assert sorted(from_dev.members) == sorted(CLERK_MEMBERS)
+    # prd has no due secret of its own, so its sweep asks for nothing.
+    assert sweep.provider_due(GROUPED, latest, "prd", now=NOW) == []
+
+
+def test_both_configs_sweeps_ask_for_the_same_one_task_per_provider() -> None:
+    latest = _grouped_latest(
+        {"CLERK_SECRET_KEY": 400, "CLERK_WEBHOOK_SECRET": 10, "BREVO_API_KEY": 10},
+        {"CLERK_SECRET_KEY": 500},
+    )
+    prd = sweep.provider_due(GROUPED, latest, "prd", now=NOW)
+    dev = sweep.provider_due(GROUPED, latest, "dev", now=NOW)
+    assert [d.name for d in prd] == [d.name for d in dev] == ["clerk"]
+    keys = {sweep.provider_task_for(d, GROUPED).external_id for d in (*prd, *dev)}
+    assert keys == {"secret-rotation.provider.clerk.after-2025-06-12"}
+
+
+def test_each_provider_with_a_due_secret_gets_its_own_task() -> None:
+    due = sweep.provider_due(GROUPED, {}, "prd", now=NOW)
+    assert [d.name for d in due] == ["brevo", "clerk"]
+    assert [d.members for d in due][0] == (("BREVO_API_KEY", "prd"),)
+
+
+def test_only_manual_secrets_are_grouped() -> None:
+    members = {
+        m for d in sweep.provider_due(GROUPED, {}, "prd", now=NOW) for m in d.members
+    }
+    assert ("CLERK_MACHINE_API_KEY", "prd") not in members
+    assert all(
+        name != "CLERK_MACHINE_API_KEY"
+        for name, _ in sum(entries.manual_by_provider(GROUPED).values(), [])
+    )
+
+
+def test_the_task_rotates_every_secret_of_the_provider_in_one_command() -> None:
     (due,) = [
-        d
-        for d in sweep.manual_due(MANUAL, {}, "prd", now=NOW)
-        if d.name == "BREVO_API_KEY"
+        d for d in sweep.provider_due(GROUPED, {}, "prd", now=NOW) if d.name == "clerk"
     ]
-    request = sweep.task_for(due, MANUAL["secrets"]["BREVO_API_KEY"], "prd")
+    request = sweep.provider_task_for(due, GROUPED)
     assert request.source == "secret-rotation"
-    assert request.external_id == "secret-rotation.prd.BREVO_API_KEY.never"
+    assert request.external_id == "secret-rotation.provider.clerk.never"
     draft = request.draft
-    assert draft.title == "Rotate BREVO_API_KEY in prd"
+    assert draft.title == "Rotate clerk's manual secrets"
     assert draft.labels == ["person"]
     assert draft.effort == "S" and draft.done_when and draft.constraints
-    assert (
-        "`doppler run --project owner-session --config prd -- "
-        "uv run scripts/rotate.py rotate BREVO_API_KEY --reason scheduled`"
-    ) in (draft.body or "")
-    assert "Brevo > SMTP & API > API keys > Generate" in (draft.body or "")
-    assert "Brevo > delete the old key" in (draft.body or "")
-
-
-def test_a_dev_task_names_the_config_in_its_command() -> None:
-    (due,) = sweep.manual_due(MANUAL, {}, "dev", now=NOW)
-    request = sweep.task_for(
-        due, MANUAL["secrets"]["DEEJAYTOOLS_CLERK_SECRET_KEY"], "dev"
+    body = draft.body or ""
+    command = (
+        "doppler run --project owner-session --config prd -- "
+        "uv run scripts/rotate.py rotate --provider clerk --reason scheduled"
     )
-    assert "--reason scheduled --config dev`" in (request.draft.body or "")
+    assert f"`{command}`" in body
+    assert "--config dev" not in body
+    for name, config in CLERK_MEMBERS:
+        assert f"{name} in {config}" in (draft.done_when or "")
+    for text in ("Clerk > API keys > Add new key", "Clerk > Webhooks > Roll secret"):
+        assert text in body
+    assert "Clerk > delete the old key" in body
+    assert "CLERK_MACHINE_API_KEY" not in body
 
 
 def test_sweeps_ask_for_one_task_per_due_secret_with_a_stable_key(
@@ -697,7 +799,7 @@ def test_sweeps_ask_for_one_task_per_due_secret_with_a_stable_key(
     _run(fake, first, posted)
     _run(fake, second, posted)
     assert [r.external_id for r in first.asked] == [
-        "secret-rotation.prd.OPENAI_API_KEY.never"
+        "secret-rotation.provider.openai.never"
     ]
     assert [r.external_id for r in second.asked] == [r.external_id for r in first.asked]
 
@@ -732,8 +834,116 @@ def test_with_tasks_off_a_due_secret_is_reported_not_asked_for(
     _run(fake, api, posted)
     assert api.asked == []
     ((args, kwargs),) = posted
-    assert "OPENAI_API_KEY in prd" in kwargs["text"]
+    assert "manual secret due, no task asked" in kwargs["text"]
     assert worker.SWEEP_TASKS_VAR in kwargs["text"]
+
+
+class ConfigApi(FakeApi):
+    """A record that differs by config, as the API's does."""
+
+    def __init__(self, by_config: dict[str, Any]) -> None:
+        super().__init__([])
+        self.by_config = by_config
+
+    def latest(self, config: str) -> list[RotationEvent]:
+        found = self.by_config[config]
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+
+GROUPED_INVENTORY = {
+    **INVENTORY,
+    "secrets": {
+        "DEEJAY_COG_API_KEY": INVENTORY["secrets"]["DEEJAY_COG_API_KEY"],
+        **GROUPED["secrets"],
+    },
+}
+
+
+def _machine_events(config: str) -> list[RotationEvent]:
+    return [
+        _event(
+            "DEEJAY_COG_API_KEY", config=config, age=dt.timedelta(days=5), retired=NOW
+        )
+    ]
+
+
+def _manual_events(config: str, **ages: int) -> list[RotationEvent]:
+    return [
+        _manual_event(n, age_days=a).model_copy(update={"config": config})
+        for n, a in ages.items()
+    ]
+
+
+def _sweep_config(
+    config: str, api: ConfigApi, posted: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(worker.SWEEP_TASKS_VAR, "true")
+    _run(
+        FakeDoppler({"DEEJAY_COG_API_KEY": "d"}),
+        api,
+        posted,
+        config=config,
+        inventory=GROUPED_INVENTORY,
+    )
+
+
+def test_the_prd_and_dev_sweeps_ask_for_one_task_for_a_provider_due_in_both(
+    posted: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fresh = {"BREVO_API_KEY": 10}
+    by_config = {
+        "prd": _machine_events("prd")
+        + _manual_events(
+            "prd", CLERK_SECRET_KEY=400, CLERK_WEBHOOK_SECRET=400, **fresh
+        ),
+        "dev": _machine_events("dev") + _manual_events("dev", CLERK_SECRET_KEY=420),
+    }
+    prd, dev = ConfigApi(by_config), ConfigApi(by_config)
+    _sweep_config("prd", prd, posted, monkeypatch)
+    _sweep_config("dev", dev, posted, monkeypatch)
+    # One task for the provider, covering every one of its secrets in both
+    # configs, however many of them are due and whichever sweep asks.
+    assert [r.external_id for r in prd.asked] == [
+        "secret-rotation.provider.clerk.after-2025-08-31"
+    ]
+    assert [r.external_id for r in dev.asked] == [r.external_id for r in prd.asked]
+    body = prd.asked[0].draft.body or ""
+    assert "CLERK_SECRET_KEY in prd, CLERK_SECRET_KEY in dev" in body
+    assert "CLERK_WEBHOOK_SECRET in prd" in body
+
+
+def test_a_secret_due_only_in_dev_brings_the_whole_provider_with_it(
+    posted: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    by_config = {
+        "prd": _machine_events("prd")
+        + _manual_events(
+            "prd", CLERK_SECRET_KEY=10, CLERK_WEBHOOK_SECRET=10, BREVO_API_KEY=10
+        ),
+        "dev": _machine_events("dev") + _manual_events("dev", CLERK_SECRET_KEY=400),
+    }
+    prd, dev = ConfigApi(by_config), ConfigApi(by_config)
+    _sweep_config("prd", prd, posted, monkeypatch)
+    _sweep_config("dev", dev, posted, monkeypatch)
+    assert prd.asked == []
+    (request,) = dev.asked
+    assert request.external_id == "secret-rotation.provider.clerk.after-2025-09-20"
+    assert "CLERK_WEBHOOK_SECRET in prd" in (request.draft.body or "")
+
+
+def test_a_sweep_that_cannot_read_the_other_configs_record_asks_for_no_provider_task(
+    posted: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    by_config = {
+        "prd": _machine_events("prd") + _manual_events("prd", CLERK_SECRET_KEY=400),
+        "dev": RuntimeError("the API answered 503"),
+    }
+    api = ConfigApi(by_config)
+    _sweep_config("prd", api, posted, monkeypatch)
+    assert api.asked == []
+    assert "rotation record not read" in posted[0][1]["text"]
 
 
 def test_a_refused_task_request_is_reported_and_the_sweep_goes_on(
@@ -852,6 +1062,87 @@ def test_an_old_rotation_written_again_is_sent_with_its_retirement() -> None:
     assert "Old value retired" in update.comment
 
 
+def _together(prd: dict[str, int], dev: dict[str, int], **kw: Any) -> dict:
+    return {
+        cfg: {
+            n: _manual_event(n, age_days=a, **kw).model_copy(update={"config": cfg})
+            for n, a in ages.items()
+        }
+        for cfg, ages in (("prd", prd), ("dev", dev))
+    }
+
+
+CLERK_ALL = (
+    {"CLERK_SECRET_KEY": 2, "CLERK_WEBHOOK_SECRET": 2},
+    {"CLERK_SECRET_KEY": 2},
+)
+
+
+def test_a_provider_whose_secrets_were_all_rotated_together_updates_its_task() -> None:
+    latest = _together(*CLERK_ALL, verification="ok")
+    updates = dict(sweep.provider_updates(GROUPED, latest, "prd", now=NOW))
+    assert list(updates) == ["clerk"]
+    update = updates["clerk"]
+    assert update.external_id == "secret-rotation.provider.clerk."
+    assert update.section == "Review"
+    first, *rest = update.comment.splitlines()
+    minted = NOW - dt.timedelta(days=2)
+    assert first == f"Rotated {minted.isoformat()}; verification ok"
+    assert ROTATED_LINE.fullmatch(first)
+    assert len(rest) == 3 and all(line.startswith("- ") for line in rest)
+    assert any("CLERK_SECRET_KEY in dev" in line for line in rest)
+    # Both configs' sweeps send the same update.
+    assert dict(sweep.provider_updates(GROUPED, latest, "dev", now=NOW))["clerk"] == (
+        update
+    )
+
+
+def test_a_provider_update_waits_until_every_secret_is_rotated() -> None:
+    prd, dev = CLERK_ALL
+    latest = _together({"CLERK_SECRET_KEY": 2}, dev, verification="ok")
+    assert sweep.provider_updates(GROUPED, latest, "prd", now=NOW) == []
+    # One rotated on its own, long before the others, is not a rotation together.
+    latest = _together({**prd, "CLERK_WEBHOOK_SECRET": 30}, dev)
+    assert sweep.provider_updates(GROUPED, latest, "prd", now=NOW) == []
+
+
+def test_a_provider_update_is_not_sent_again_after_the_lookback() -> None:
+    latest = _together(
+        {"CLERK_SECRET_KEY": 10, "CLERK_WEBHOOK_SECRET": 10}, {"CLERK_SECRET_KEY": 10}
+    )
+    assert sweep.provider_updates(GROUPED, latest, "prd", now=NOW) == []
+
+
+def test_a_provider_update_says_when_every_old_value_was_retired() -> None:
+    latest = _together(*CLERK_ALL, verification="ok")
+    for events in latest.values():
+        for name, event in list(events.items()):
+            events[name] = event.model_copy(
+                update={"retired": event.minted + dt.timedelta(minutes=5)}
+            )
+    (_, update) = sweep.provider_updates(GROUPED, latest, "prd", now=NOW)[0]
+    assert update.comment.splitlines()[1].startswith("Old value retired ")
+
+
+def test_a_failed_provider_rotation_names_the_task_that_follows_it() -> None:
+    latest = _together(*CLERK_ALL, verification="ok")
+    latest["prd"]["CLERK_WEBHOOK_SECRET"] = _manual_event(
+        "CLERK_WEBHOOK_SECRET", age_days=2, verification="failed"
+    )
+    ((_, update),) = sweep.provider_updates(GROUPED, latest, "prd", now=NOW)
+    first, second, *_ = update.comment.splitlines()
+    assert first.endswith("verification failed")
+    day = (NOW - dt.timedelta(days=2)).date().isoformat()
+    assert f"secret-rotation.provider.clerk.failed-{day}" in second
+    # That is the key the sweep asks under for the failed secret.
+    (due,) = [
+        d
+        for d in sweep.provider_due(GROUPED, latest, "prd", now=NOW)
+        if d.name == "clerk"
+    ]
+    assert due.cycle == f"failed-{day}"
+
+
 def _rotated_manual_api(**manual_ages: int) -> FakeApi:
     return FakeApi(
         [
@@ -876,8 +1167,11 @@ def test_a_sweep_sends_only_new_rotations_and_reports_them_as_sent(
     api = _rotated_manual_api(OPENAI_API_KEY=30, BREVO_API_KEY=2)
     _run(fake, api, posted, inventory=ROTATED_INVENTORY)
     # OPENAI_API_KEY was rotated a month ago: its task has heard already.
+    # Its own prefix, for an incident task, and its provider's, for the one
+    # task of the provider's secrets.
     assert [u.external_id for u in api.updates] == [
-        "secret-rotation.prd.BREVO_API_KEY."
+        "secret-rotation.prd.BREVO_API_KEY.",
+        "secret-rotation.provider.BREVO_API_KEY.",
     ]
     text = posted[0][1]["text"]
     assert "rotation update sent" in text
@@ -927,7 +1221,10 @@ def test_an_update_not_sent_is_reported_and_the_rest_go_on(
 
     api.update_task = refuse_brevo  # type: ignore[method-assign]
     _run(fake, api, posted, inventory=ROTATED_INVENTORY)
-    assert [u.external_id for u in sent] == ["secret-rotation.prd.OPENAI_API_KEY."]
+    assert [u.external_id for u in sent] == [
+        "secret-rotation.prd.OPENAI_API_KEY.",
+        "secret-rotation.provider.openai.",
+    ]
     ((args, kwargs),) = posted
     assert "rotation update not sent" in kwargs["text"]
     assert "BREVO_API_KEY in prd" in kwargs["text"]
