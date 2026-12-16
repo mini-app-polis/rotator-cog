@@ -653,6 +653,68 @@ def test_a_secret_held_outside_doppler_is_the_prd_sweeps() -> None:
     assert names == ["DEEJAYTOOLS_CLERK_SECRET_KEY"]
 
 
+def test_a_new_secret_holding_a_value_is_issued_not_due() -> None:
+    issued = sweep.issued_events(
+        MANUAL,
+        {},
+        "prd",
+        {"BREVO_API_KEY", "TICK_SECRET"},
+        actor=ROTATOR,
+        now=NOW,
+    )
+    # DEEJAYTOOLS_CLERK_SECRET_KEY holds no value yet; RAILWAY_TOKEN is held
+    # outside Doppler, so it is issued when the prd sweep first sees it.
+    assert [(e.name, e.kind, e.mode) for e in issued] == [
+        ("BREVO_API_KEY", "manual", "issued"),
+        ("RAILWAY_TOKEN", "manual", "issued"),
+        ("TICK_SECRET", "generated", "issued"),
+    ]
+    assert {e.minted for e in issued} == {NOW}
+    assert {e.verification for e in issued} == {"unchecked"}
+
+    latest = {
+        e.name: _event(e.name, age=dt.timedelta(0), mode="issued") for e in issued
+    }
+    assert [d.name for d in sweep.manual_due(MANUAL, latest, "prd", now=NOW)] == [
+        "DEEJAYTOOLS_CLERK_SECRET_KEY"
+    ]
+
+
+def test_a_secret_with_an_event_or_another_configs_is_not_issued() -> None:
+    latest = {"BREVO_API_KEY": _manual_event("BREVO_API_KEY", age_days=400)}
+    issued = sweep.issued_events(
+        MANUAL,
+        latest,
+        "dev",
+        {"BREVO_API_KEY", "DEEJAYTOOLS_CLERK_SECRET_KEY"},
+        actor=ROTATOR,
+        now=NOW,
+    )
+    assert [e.name for e in issued] == ["DEEJAYTOOLS_CLERK_SECRET_KEY"]
+
+
+def test_a_run_records_a_newly_placed_secret_as_issued(posted: list) -> None:
+    fake = FakeDoppler(
+        {
+            "DEEJAY_COG_API_KEY": "d",
+            "WATCHER_COG_API_KEY": "w",
+            "OPENAI_API_KEY": "placed by hand",
+        }
+    )
+    api = FakeApi(
+        [
+            _event("DEEJAY_COG_API_KEY", retired=NOW),
+            _event("WATCHER_COG_API_KEY", retired=NOW),
+        ]
+    )
+
+    steps = _run(fake, api, posted)
+
+    records = [s[1] for s in steps if s[0] == "record"]
+    assert [(r.name, r.mode) for r in records] == [("OPENAI_API_KEY", "issued")]
+    assert fake.secrets["OPENAI_API_KEY"] == "placed by hand"
+
+
 #: Two providers: clerk with a secret in both configs and one in prd, and
 #: brevo with one. A machine key naming a provider is not grouped.
 GROUPED = {
