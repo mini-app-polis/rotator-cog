@@ -1,3 +1,10 @@
+# [1.35.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.34.0...v1.35.0) (2026-12-16)
+
+
+### Features
+
+* **inventory:** add the YouCanBookMe API key ([9ed88c4](https://github.com/mini-app-polis/rotator-cog/commit/9ed88c4cd06f610846a8e1a4dbccde97f42b22fe))
+
 # [1.34.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.33.0...v1.34.0) (2026-12-16)
 
 
