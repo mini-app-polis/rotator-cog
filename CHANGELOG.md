@@ -1,3 +1,11 @@
+# [1.37.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.36.0...v1.37.0) (2026-12-16)
+
+
+### Features
+
+* **inventory:** add the API's Railway redeploy token and the settings vault webhook ([6c5a87a](https://github.com/mini-app-polis/rotator-cog/commit/6c5a87adb866e4470b34cbbfaf8cc25469ddd831))
+* **inventory:** add the Stripe booking key ([624f63b](https://github.com/mini-app-polis/rotator-cog/commit/624f63badc256806a64ff1dde2433ec0c6b97183))
+
 # [1.36.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.35.0...v1.36.0) (2026-12-16)
 
 
