@@ -1,3 +1,15 @@
+# [1.33.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.32.0...v1.33.0) (2026-12-16)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.22.0 ([1dcd711](https://github.com/mini-app-polis/rotator-cog/commit/1dcd7113253fa2bcab2e54ed60dc070118b86d18))
+
+
+### Features
+
+* **inventory:** add the SwingStation API key ([a976961](https://github.com/mini-app-polis/rotator-cog/commit/a9769614f0ac7f8cf3248c8da0b2160050265311))
+
 # [1.32.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.31.1...v1.32.0) (2026-12-16)
 
 
