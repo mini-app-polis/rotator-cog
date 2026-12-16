@@ -1,3 +1,10 @@
+# [1.39.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.38.0...v1.39.0) (2026-12-16)
+
+
+### Features
+
+* **inventory:** drop the YouCanBookMe cancellation webhook secret ([ae6ee52](https://github.com/mini-app-polis/rotator-cog/commit/ae6ee52f27f184ccb3719df25d847e127891da29))
+
 # [1.38.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.37.0...v1.38.0) (2026-12-16)
 
 
