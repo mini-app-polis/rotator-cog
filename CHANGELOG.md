@@ -1,3 +1,16 @@
+# [1.32.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.31.1...v1.32.0) (2026-12-16)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.20.0 ([2987e01](https://github.com/mini-app-polis/rotator-cog/commit/2987e0149b6e63c6ff621d9bfaf8d328296e3813))
+* **deps:** bump miniapppolis-common-utils to 9.21.0 ([2bc35b4](https://github.com/mini-app-polis/rotator-cog/commit/2bc35b4441d9c2b780bb669466ed7651c2e04998))
+
+
+### Features
+
+* **inventory:** add TIDAL's client secret, refresh token and Doppler write token ([1d84f49](https://github.com/mini-app-polis/rotator-cog/commit/1d84f4960d4479f1529d70dc96077c8b2c41ee9c))
+
 ## [1.31.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.31.0...v1.31.1) (2026-12-15)
 
 
