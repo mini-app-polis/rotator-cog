@@ -1,6 +1,11 @@
 """The daily sweep of one Doppler config: retire, rotate what is due, check drift.
 
-Infra's schedule sends one ``rotation.sweep`` per config each day. A sweep:
+Infra's schedule sends one ``rotation.sweep`` per config each day. A sweep
+first records an **issued** event for each secret it looks after that has no
+event yet and holds a value: a newly placed secret is not a rotation, but its
+cadence starts there, so it is not reported as never rotated and overdue. A
+secret held outside Doppler (``configs: []``) is issued when the sweep first
+sees it. Then a sweep:
 
 1. **Retires previous keys.** A routine rotation leaves the old key in
    NAME_PREVIOUS so callers can move over. The worker's own rotations are
@@ -816,6 +821,40 @@ def retired_event(event: RotationEvent, at: datetime) -> RotationEventCreate:
     fields = RotationEventCreate.model_fields
     kept = {k: v for k, v in event.model_dump().items() if k in fields}
     return RotationEventCreate(**{**kept, "retired": at})
+
+
+def issued_events(
+    inventory: Mapping[str, Any],
+    latest: Mapping[str, RotationEvent],
+    config: str,
+    present: set[str],
+    *,
+    actor: str,
+    now: datetime,
+) -> list[RotationEventCreate]:
+    """An ``issued`` event for each secret this config looks after that has
+    no event yet and holds a value here (or is held outside Doppler)."""
+    out: list[RotationEventCreate] = []
+    for name, entry in sorted(inventory["secrets"].items()):
+        if not isinstance(entry, dict) or name in latest:
+            continue
+        if not entries.held_in(entry, config):
+            continue
+        outside = entry.get("configs") == []
+        if not outside and name not in present:
+            continue
+        out.append(
+            RotationEventCreate(
+                name=name,
+                config=config,  # type: ignore[arg-type]
+                kind=entry["kind"],
+                mode="issued",
+                actor=actor,
+                minted=now,
+                verification="unchecked",
+            )
+        )
+    return out
 
 
 def request_for(name: str, config: str) -> RotationRequest:

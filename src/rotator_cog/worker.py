@@ -1125,6 +1125,17 @@ def run_sweep(
         latest = {e.name: e for e in api.latest(config)}
         at = now()
 
+        # 0. A newly placed secret is issued, not overdue: its cadence starts
+        #    the first time a sweep sees it holding a value.
+        issued = sweep_mod.issued_events(
+            inventory, latest, config, store.names(), actor=MACHINE_NAME, now=at
+        )
+        for event in issued:
+            record(event)
+            report.created("secret issued", f"{event.name} in {config}")
+        if issued:
+            latest = {e.name: e for e in api.latest(config)}
+
         # 1. Retire previous keys that nothing uses any more.
         ready = sweep_mod.retirements(
             latest.values(),
