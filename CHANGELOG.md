@@ -1,3 +1,10 @@
+# [1.36.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.35.0...v1.36.0) (2026-12-16)
+
+
+### Features
+
+* **inventory:** add the song-logger Shortcut's key ([ff31b7d](https://github.com/mini-app-polis/rotator-cog/commit/ff31b7d4b85a8ff349f266e901e7e6dd7f741e46))
+
 # [1.35.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.34.0...v1.35.0) (2026-12-16)
 
 
