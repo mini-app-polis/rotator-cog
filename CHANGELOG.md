@@ -1,3 +1,16 @@
+# [1.34.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.33.0...v1.34.0) (2026-12-16)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.23.0 ([50fd93d](https://github.com/mini-app-polis/rotator-cog/commit/50fd93d89c8851e8793d821a4f128771a4a5c490))
+* **deps:** bump miniapppolis-common-utils to 9.24.0 ([2fc2549](https://github.com/mini-app-polis/rotator-cog/commit/2fc25497b2abac005a90e21dd809c9627c9ad584))
+
+
+### Features
+
+* **sweep:** record a newly placed secret as issued so it is not reported overdue ([aac9a90](https://github.com/mini-app-polis/rotator-cog/commit/aac9a90f36db45e1c50f44798c2b424ce1da79c2))
+
 # [1.33.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.32.0...v1.33.0) (2026-12-16)
 
 
