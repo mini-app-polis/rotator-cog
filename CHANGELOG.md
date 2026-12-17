@@ -1,3 +1,11 @@
+## [1.39.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.39.0...v1.39.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.25.0 ([fa50b4f](https://github.com/mini-app-polis/rotator-cog/commit/fa50b4fe0fbfae3f83838b360e24d776d8b3f287))
+* **rotate:** require the common-utils that reads issued rotation events ([6ea6aab](https://github.com/mini-app-polis/rotator-cog/commit/6ea6aabb338bb6c0edafcf7bbdd46f84b308e125))
+
 # [1.39.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.38.0...v1.39.0) (2026-12-16)
 
 
