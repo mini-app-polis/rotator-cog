@@ -1,3 +1,15 @@
+# [1.40.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.39.1...v1.40.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ci:** run the release check without the coverage floor ([e4b7416](https://github.com/mini-app-polis/rotator-cog/commit/e4b7416de1493dc2e4927be691b3a3a5924b223a))
+
+
+### Features
+
+* **ci:** deploy to the development function and smoke-check it in a release check ([9d7ab18](https://github.com/mini-app-polis/rotator-cog/commit/9d7ab181f4fe8c08141a3ae4db1e95f9619351b9))
+
 ## [1.39.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.39.0...v1.39.1) (2026-12-17)
 
 
