@@ -76,6 +76,10 @@ class Minted:
 
 
 class Minter(Protocol):
+    """A provider's way to make a new token for a manual secret, list the
+    tokens beside it, and revoke an old one. ``for_entry`` builds one from an
+    inventory entry's ``mint`` spec; rotate.py drives it."""
+
     def mint(self, today: dt.date) -> Minted: ...
 
     def others(self, keep: str) -> list[Token]: ...
@@ -506,7 +510,10 @@ def for_entry(
 
 
 def choose(
-    tokens: list[Token], ask: Callable[[str], str], prefix: str | None = None
+    tokens: list[Token],
+    ask: Callable[[str], str],
+    say: Callable[[str], None],
+    prefix: str | None = None,
 ) -> list[str]:
     """The slugs of the old tokens the person picks to revoke.
 
@@ -514,6 +521,7 @@ def choose(
     numbers to revoke, separated by spaces or commas, or blank for none.
     With ``prefix``, the tokens named like this secret's come first and are
     marked, since a provider's list can hold other secrets' tokens too.
+    The caller talks to the person: ``say`` shows a line, ``ask`` asks one.
     """
     if not tokens:
         return []
@@ -525,10 +533,10 @@ def choose(
             if prefix and t.name.startswith(f"{prefix}-")
             else ""
         )
-        print(f"     {i}. {t.name or '(no name)'}  created {t.created_at or '?'}{mine}")
+        say(f"     {i}. {t.name or '(no name)'}  created {t.created_at or '?'}{mine}")
     while True:
         raw = ask("   revoke which (numbers; blank for none)? ").replace(",", " ")
         picks = raw.split()
         if all(p.isdigit() and 1 <= int(p) <= len(tokens) for p in picks):
             return [tokens[int(p) - 1].slug for p in dict.fromkeys(picks)]
-        print(f"   answer with numbers from 1 to {len(tokens)}")
+        say(f"   answer with numbers from 1 to {len(tokens)}")

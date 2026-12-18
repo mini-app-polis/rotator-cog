@@ -228,23 +228,27 @@ def test_for_entry_refuses_a_bad_spec(mint: Any) -> None:
         minting.for_entry({"mint": mint}, FakeCli(), FakeApi())
 
 
-def test_choose_returns_the_picked_slugs(capsys: pytest.CaptureFixture[str]) -> None:
+def test_choose_returns_the_picked_slugs() -> None:
     tokens = [minting.Token("a", "one"), minting.Token("b", "two"), minting.Token("c")]
     answers = iter(["4", "x", "3, 1 1"])
-    assert minting.choose(tokens, lambda prompt: next(answers)) == ["c", "a"]
-    out = capsys.readouterr().out
+    said: list[str] = []
+    assert minting.choose(tokens, lambda prompt: next(answers), said.append) == [
+        "c",
+        "a",
+    ]
+    out = "".join(f"{line}\n" for line in said)
     assert "1. one" in out and "3. (no name)" in out and "from 1 to 3" in out
 
 
 def test_choose_with_a_blank_answer_revokes_nothing() -> None:
-    assert minting.choose([minting.Token("a")], lambda prompt: "") == []
+    assert minting.choose([minting.Token("a")], lambda prompt: "", print) == []
 
 
 def test_choose_with_nothing_listed_asks_nothing() -> None:
     def never(prompt: str) -> str:
         raise AssertionError("asked")
 
-    assert minting.choose([], never) == []
+    assert minting.choose([], never, print) == []
 
 
 RAILWAY_SPEC = {
@@ -490,15 +494,16 @@ def test_for_entry_builds_the_railway_and_google_minters() -> None:
     )
 
 
-def test_choose_puts_this_secrets_tokens_first_and_marks_them(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_choose_puts_this_secrets_tokens_first_and_marks_them() -> None:
     tokens = [
         minting.Token("o", "api-redeploy-2026-10"),
         minting.Token("m", "github-iac-2025-12"),
     ]
-    assert minting.choose(tokens, lambda prompt: "1", "github-iac") == ["m"]
-    out = capsys.readouterr().out
+    said: list[str] = []
+    assert minting.choose(tokens, lambda prompt: "1", said.append, "github-iac") == [
+        "m"
+    ]
+    out = "".join(f"{line}\n" for line in said)
     assert "1. github-iac-2025-12" in out and "named like this secret's" in out
     assert "2. api-redeploy-2026-10  created ?\n" in out
 
