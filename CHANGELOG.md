@@ -1,3 +1,10 @@
+# [1.44.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.43.0...v1.44.0) (2026-12-18)
+
+
+### Features
+
+* **rotate:** rotate Railway databases inside rotate --provider railway ([59ee0d7](https://github.com/mini-app-polis/rotator-cog/commit/59ee0d7929915b20accd868ec34d10285d085222))
+
 # [1.43.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.42.0...v1.43.0) (2026-12-18)
 
 
