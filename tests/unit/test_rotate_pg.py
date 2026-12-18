@@ -252,3 +252,93 @@ def test_a_database_in_another_environment_is_refused(rotate: Any, world: dict) 
     with pytest.raises(SystemExit, match="not development"):
         rotate.cmd_pg_roles(_args(config="dev"), INVENTORY)
     assert world["railway"].calls == []
+
+
+PROVIDER_INVENTORY = {
+    "doppler_project": "proj",
+    "secrets": {
+        **INVENTORY["secrets"],
+        "RAILWAY_TOKEN": {"kind": "manual", "provider": "railway", "tier": 0},
+    },
+}
+
+
+def _rotate_args(**kw: Any) -> argparse.Namespace:
+    base = dict(
+        names=[],
+        tier=None,
+        kind=None,
+        railway_exposed=False,
+        provider="railway",
+        value_file=None,
+        compromised=False,
+        config="prd",
+        dry_run=False,
+        reason="scheduled",
+        api="x",
+    )
+    base.update(kw)
+    return argparse.Namespace(**base)
+
+
+@pytest.fixture
+def delegated(rotate: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    seen: dict[str, Any] = {"configs": [], "pg": [], "confirms": 0}
+
+    def confirm(prompt: str) -> bool:
+        seen["confirms"] += 1
+        return True
+
+    monkeypatch.setattr(rotate, "confirm", confirm)
+    monkeypatch.setattr(
+        rotate,
+        "rotate_config",
+        lambda args, inv, cfg, names, *a, **kw: (
+            seen["configs"].append((cfg, names)) or 0
+        ),
+    )
+    monkeypatch.setattr(
+        rotate,
+        "cmd_pg_roles",
+        lambda args, inv, ask=True: (
+            seen["pg"].append((args.name, args.reason, ask)) or 0
+        ),
+    )
+    return seen
+
+
+def test_the_provider_run_rotates_its_databases_with_pg_roles_after_the_rest(
+    rotate: Any, delegated: dict
+) -> None:
+    assert rotate.cmd_rotate(_rotate_args(), PROVIDER_INVENTORY) == 0
+    assert delegated["configs"] == [("prd", ["RAILWAY_TOKEN"])]
+    assert delegated["pg"] == [("POSTGRES_PASSWORD", "scheduled", False)]
+    # One go-ahead covers the run.
+    assert delegated["confirms"] == 1
+
+
+def test_a_provider_dry_run_names_the_database_and_runs_nothing(
+    rotate: Any, delegated: dict, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert rotate.cmd_rotate(_rotate_args(dry_run=True), PROVIDER_INVENTORY) == 0
+    out = capsys.readouterr().out
+    assert "database: POSTGRES_PASSWORD" in out and "would run pg-roles" in out
+    assert delegated["pg"] == [] and delegated["confirms"] == 0
+
+
+def test_a_database_named_alone_runs_pg_roles(rotate: Any, delegated: dict) -> None:
+    rotate.cmd_rotate(
+        _rotate_args(provider=None, names=["POSTGRES_PASSWORD"]), PROVIDER_INVENTORY
+    )
+    assert delegated["pg"] == [("POSTGRES_PASSWORD", "scheduled", True)]
+    assert delegated["configs"] == []
+
+
+def test_a_database_is_not_rotated_alongside_other_names(
+    rotate: Any, delegated: dict
+) -> None:
+    with pytest.raises(SystemExit, match="on its own"):
+        rotate.cmd_rotate(
+            _rotate_args(provider=None, names=["POSTGRES_PASSWORD", "RAILWAY_TOKEN"]),
+            PROVIDER_INVENTORY,
+        )

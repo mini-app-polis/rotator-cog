@@ -521,6 +521,11 @@ def cmd_rotate(args, inv) -> int:
         else:
             sys.exit("--value-file without NAME= takes one secret only")
     if not args.provider:
+        databases = [n for n in args.names if is_database(inv, n)]
+        if databases and len(args.names) > 1:
+            sys.exit(f"rotate {', '.join(databases)} on its own: it is a database")
+        if databases:
+            return run_pg_roles(args, inv, databases[0], ask=True)
         return rotate_config(args, inv, args.config, list(args.names), named, bare)
 
     if args.names or args.tier is not None or args.kind or args.railway_exposed:
@@ -537,23 +542,61 @@ def cmd_rotate(args, inv) -> int:
     for n in named:
         if n not in {m for m, _ in members}:
             sys.exit(f"{n} is not a manual secret of provider {args.provider}")
+    # A Railway database is rotated by pg-roles' own flow, after the rest.
+    databases = sorted({n for n, _ in members if is_database(inv, n)})
     plan = {
-        cfg: [n for n, c in members if c == cfg]
+        cfg: [n for n, c in members if c == cfg and n not in databases]
         for cfg in entries.CONFIGS
-        if any(c == cfg for _, c in members)
+        if any(c == cfg and n not in databases for n, c in members)
     }
     mode = "compromised" if args.compromised else "routine"
     print(f"{mode} rotation of every manual {args.provider} secret:")
     for cfg, names in plan.items():
         print(f"  {cfg}: {', '.join(names)}")
-    if not args.dry_run and not confirm("go?"):
+    for n in databases:
+        print(f"  database: {n} (the superuser and every role behind its URLs)")
+    if args.dry_run:
+        for cfg, names in plan.items():
+            rotate_config(
+                args, inv, cfg, names, named, None, ask=False, provider_run=True
+            )
+        for n in databases:
+            run_pg_roles(args, inv, n, ask=False)
+        return 0
+    if not confirm("go?"):
         return 1
     status = 0
     for cfg, names in plan.items():
         status |= rotate_config(
             args, inv, cfg, names, named, None, ask=False, provider_run=True
         )
+    for n in databases:
+        print(f"\n== {n}")
+        status |= run_pg_roles(args, inv, n, ask=False)
     return status
+
+
+def is_database(inv, name: str) -> bool:
+    """Whether ``name`` is a Railway database, rotated by pg-roles' flow."""
+    return bool(inv["secrets"].get(name, {}).get("railway_database"))
+
+
+def run_pg_roles(args, inv, name: str, *, ask: bool) -> int:
+    """pg-roles for ``name``, from a rotate run."""
+    if getattr(args, "dry_run", False):
+        print(f"{name}: would run pg-roles")
+        return 0
+    return cmd_pg_roles(
+        argparse.Namespace(
+            name=name,
+            reason=args.reason,
+            compromised=args.compromised,
+            config="prd",
+            api=args.api,
+        ),
+        inv,
+        ask=ask,
+    )
 
 
 def store(project: str, cfg: str, n: str, e: Mapping, value: str, state: dict) -> None:
@@ -1119,7 +1162,7 @@ def wait_for_sync(
         time.sleep(5)
 
 
-def cmd_pg_roles(args, inv) -> int:
+def cmd_pg_roles(args, inv, *, ask: bool = True) -> int:
     """Rotate a Railway Postgres database's passwords in one run.
 
     With the entry's `railway_database` (project_id, environment, service),
@@ -1172,7 +1215,7 @@ def cmd_pg_roles(args, inv) -> int:
             print(f"  the role behind {var} (Doppler {cfg})")
         for h in held_on_railway:
             print(f"  the role behind {h['name']} on {h['service']}")
-        if not confirm("go?"):
+        if ask and not confirm("go?"):
             return 1
         proxies = [
             px
