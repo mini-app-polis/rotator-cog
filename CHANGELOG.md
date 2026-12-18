@@ -1,3 +1,15 @@
+# [1.45.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.44.1...v1.45.0) (2026-12-18)
+
+
+### Bug Fixes
+
+* **minting:** document Minter and let the caller show choose's prompts ([0a45efe](https://github.com/mini-app-polis/rotator-cog/commit/0a45efe49b6bd3bf6377a7c8de7b1f841fd3d35c))
+
+
+### Features
+
+* **inventory:** rotate DEEJAY_COG_DISCORD_WEBHOOK_URL_RUNS like the other Discord webhooks ([0cc4bb8](https://github.com/mini-app-polis/rotator-cog/commit/0cc4bb8613ae88fec903df381f7e728f80ef4023))
+
 ## [1.44.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.44.0...v1.44.1) (2026-12-18)
 
 
