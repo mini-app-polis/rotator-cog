@@ -1,3 +1,11 @@
+# [1.46.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.45.0...v1.46.0) (2026-12-18)
+
+
+### Features
+
+* **inventory:** rotate DEEJAY_COG_DISCORD_WEBHOOK_URL_ACTIVITY like the other Discord webhooks ([0ada033](https://github.com/mini-app-polis/rotator-cog/commit/0ada03359b6dd47eb5e772c29619d66bb11a1d44))
+* **worker:** reach Doppler by trading an STS identity token, falling back to the stored token until the identity is in place ([0b3c2c7](https://github.com/mini-app-polis/rotator-cog/commit/0b3c2c739cc3f3d3747266dba01bb02bcdd7ee95))
+
 # [1.45.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.44.1...v1.45.0) (2026-12-18)
 
 
