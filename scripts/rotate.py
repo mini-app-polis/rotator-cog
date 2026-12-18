@@ -607,8 +607,16 @@ def store(project: str, cfg: str, n: str, e: Mapping, value: str, state: dict) -
     elif e.get("parameter"):
         ssm_put(e["parameter"], value)
     else:
-        held, _, held_config = str(e["doppler"]).partition("/")
-        doppler_set(held, held_config, n, value)
+        doppler_set(*doppler_target(n, e), n, value)
+
+
+def doppler_target(n: str, e: Mapping) -> tuple[str, str]:
+    """The Doppler project and config an entry held outside the vault names,
+    as ``project/config``. Anything else is refused before a value is written."""
+    held, _, held_config = str(e["doppler"]).partition("/")
+    if not held or not held_config or "/" in held_config:
+        sys.exit(f"{n}: doppler must be project/config, not {e['doppler']!r}")
+    return held, held_config
 
 
 def holds_value(e: Mapping) -> bool:

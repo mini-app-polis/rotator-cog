@@ -90,3 +90,14 @@ def test_every_minted_secret_held_in_doppler_has_a_check() -> None:
         if entry.get("mint") and entry.get("configs") != [] and not entry.get("verify")
     ]
     assert missing == [], f"minted secrets in Doppler without a verify: {missing}"
+
+
+def test_every_doppler_location_outside_the_vault_is_project_and_config() -> None:
+    for name, entry in _inventory()["secrets"].items():
+        held = entry.get("doppler")
+        if held is None:
+            continue
+        project, _, config = str(held).partition("/")
+        assert project and config and "/" not in config, (
+            f"{name}: doppler must be project/config, not {held!r}"
+        )

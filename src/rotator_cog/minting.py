@@ -349,13 +349,21 @@ class GcloudServiceAccountKey:
             )
             try:
                 key = json.loads(path.read_text())
-            except (OSError, ValueError):
-                raise MintError("gcloud wrote no key") from None
-        try:
-            slug = str(key["private_key_id"])
-        except (KeyError, TypeError):
-            raise MintError("the new key has no id") from None
+                slug = str(key["private_key_id"])
+            except (OSError, ValueError, KeyError, TypeError):
+                raise MintError(self._unreadable(account)) from None
         return Minted(value=json.dumps(key, separators=(",", ":")), slug=slug)
+
+    @staticmethod
+    def _unreadable(account: str) -> str:
+        """gcloud said it created a key that cannot be read back: the key may
+        exist on Google's side with nothing holding it, so say where to find
+        and delete it rather than leave it orphaned."""
+        return (
+            "gcloud created a key that could not be read back; it may exist "
+            "unused. Find it with: gcloud iam service-accounts keys list "
+            f"{account} --managed-by=user, and delete the newest one"
+        )
 
     def others(self, keep: str) -> list[Token]:
         out = self.run(

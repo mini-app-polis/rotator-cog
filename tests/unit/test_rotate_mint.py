@@ -473,3 +473,25 @@ def test_http_json_errors_name_the_host_not_the_path(
             "GET", "https://discord.com/api/webhooks/1/secret-token", {}, None
         )
     assert str(err.value) == "GET discord.com: 403"
+
+
+@pytest.mark.parametrize("held", ["rotator-cog", "/prd", "rotator-cog/", "a/b/c"])
+def test_a_malformed_doppler_location_is_refused_before_a_value_is_written(
+    rotate: Any, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    written: list[tuple[str, ...]] = []
+    monkeypatch.setattr(rotate, "doppler_set", lambda *a: written.append(a))
+    entry = {"configs": [], "doppler": held}
+    with pytest.raises(SystemExit, match="doppler must be project/config"):
+        rotate.store("proj", "prd", "HELD_ELSEWHERE", entry, "new-value", {})
+    assert written == []
+
+
+def test_a_doppler_location_names_its_project_and_config(
+    rotate: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written: list[tuple[str, ...]] = []
+    monkeypatch.setattr(rotate, "doppler_set", lambda *a: written.append(a))
+    entry = {"configs": [], "doppler": "rotator-cog/prd"}
+    rotate.store("proj", "prd", "HELD_ELSEWHERE", entry, "new-value", {})
+    assert written == [("rotator-cog", "prd", "HELD_ELSEWHERE", "new-value")]

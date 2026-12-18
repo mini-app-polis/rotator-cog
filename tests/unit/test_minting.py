@@ -447,6 +447,34 @@ def test_a_google_key_needs_a_current_key_naming_its_account() -> None:
         minting.GcloudServiceAccountKey(FakeGcloud(), lambda: "{}").mint(TODAY)
 
 
+class UnreadableGcloud(FakeGcloud):
+    """gcloud reports a key created but leaves a file that is not a key."""
+
+    def __init__(self, written: str) -> None:
+        super().__init__()
+        self.written = written
+
+    def __call__(self, cmd: list[str]) -> str:
+        self.calls.append(cmd)
+        if cmd[4] == "create":
+            Path(cmd[5]).write_text(self.written)
+        return ""
+
+
+@pytest.mark.parametrize("written", ["not json", json.dumps({"private_key": "x"})])
+def test_a_google_key_that_cannot_be_read_back_says_where_to_find_and_delete_it(
+    written: str,
+) -> None:
+    gcloud = UnreadableGcloud(written)
+    with pytest.raises(minting.MintError) as err:
+        minting.GcloudServiceAccountKey(gcloud, lambda: CURRENT_KEY).mint(TODAY)
+    message = str(err.value)
+    assert "may exist unused" in message
+    assert "keys list --iam-account=fleet@proj.iam.gserviceaccount.com" in message
+    # The error names where the key is, never a value.
+    assert "private_key" not in message and "not json" not in message
+
+
 def test_for_entry_builds_the_railway_and_google_minters() -> None:
     assert isinstance(
         minting.for_entry(
