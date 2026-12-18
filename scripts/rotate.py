@@ -321,7 +321,7 @@ def revoke_old(minter: minting.Minter, keep: str) -> bool:
     if not old:
         print("   no old token to revoke")
         return True
-    picked = minting.choose(old, input, getattr(minter, "prefix", None))
+    picked = minting.choose(old, input, print, getattr(minter, "prefix", None))
     for slug in picked:
         minter.revoke(slug)
         print(f"   revoked {slug}")
