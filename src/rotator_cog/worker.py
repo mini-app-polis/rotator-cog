@@ -25,8 +25,11 @@ callers switch, and the API is redeployed again. A compromised rotation is
 one write: NAME takes the new value and NAME_PREVIOUS is emptied, and the
 401s until the redeploy are the price.
 
-The worker writes new values with a Doppler token of its own, one per
-config, read from the Parameter Store path its environment names
+The worker writes new values with a Doppler token of the rotator service
+account, traded for an STS token that names its role (oidc.py), when the
+parameter DOPPLER_IDENTITY_PARAMETER names holds the account's identity id.
+Until it does, it uses a stored Doppler token of its own, one per config,
+read from the Parameter Store path its environment names
 (DOPPLER_TOKEN_PRD_PARAMETER, DOPPLER_TOKEN_DEV_PARAMETER). The tokens are
 never in Doppler or the environment, and never logged.
 
@@ -128,6 +131,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import aws_keys, entries, turnstile
 from . import doppler as doppler_mod
 from . import incident as incident_mod
+from . import oidc as oidc_mod
 from . import railway as railway_mod
 from . import sweep as sweep_mod
 from ._version import __version__
@@ -173,6 +177,11 @@ TOKEN_PARAMETER_VARS = {
     "prd": "DOPPLER_TOKEN_PRD_PARAMETER",
     "dev": "DOPPLER_TOKEN_DEV_PARAMETER",
 }
+#: The variable naming the parameter that holds the rotator's Doppler
+#: identity id. Set and holding an id, the worker trades an STS token for a
+#: Doppler token (oidc.py) in place of the stored ones above; unset, missing
+#: or empty, it uses the stored ones.
+IDENTITY_PARAMETER_VAR = "DOPPLER_IDENTITY_PARAMETER"
 #: The same for each config's Railway project token.
 RAILWAY_TOKEN_PARAMETER_VARS = {
     "prd": "RAILWAY_TOKEN_PRD_PARAMETER",
@@ -432,14 +441,48 @@ def mint(inventory: Mapping[str, Any], config: str) -> str:
     return f"{prefix}{pysecrets.token_urlsafe(32)}"
 
 
-def doppler_token(config: str, *, client: Any | None = None) -> str:
-    """The Doppler token for ``config``, from Parameter Store."""
+def doppler_token(
+    config: str,
+    *,
+    client: Any | None = None,
+    oidc: Callable[[str], str] | None = None,
+) -> str:
+    """The Doppler token for ``config``: traded for an STS token when the
+    rotator's Doppler identity is in place, else the stored one from
+    Parameter Store. The identity's service account reaches prd and dev
+    alike, so one id serves both."""
+    identity = _optional_parameter(IDENTITY_PARAMETER_VAR, client=client)
+    if identity:
+        exchange = oidc or oidc_mod.doppler_token
+        try:
+            return exchange(identity)
+        except oidc_mod.OidcError as exc:
+            raise TokenUnavailable(f"Doppler by OIDC: {exc}") from None
     return _secure_parameter(TOKEN_PARAMETER_VARS[config], client=client)
 
 
 def railway_token(config: str, *, client: Any | None = None) -> str:
     """The Railway project token for ``config``, from Parameter Store."""
     return _secure_parameter(RAILWAY_TOKEN_PARAMETER_VARS[config], client=client)
+
+
+def _optional_parameter(var: str, *, client: Any | None = None) -> str | None:
+    """The parameter ``var`` names, or None when ``var`` is unset, the
+    parameter does not exist or it is empty. Any other failed read raises,
+    named by the parameter and the error's type alone."""
+    name = os.environ.get(var)
+    if not name:
+        return None
+    if client is None:
+        client = importlib.import_module("boto3").client("ssm")
+    try:
+        response = client.get_parameter(Name=name, WithDecryption=True)
+    except Exception as exc:  # noqa: BLE001 — named by its type alone
+        if type(exc).__name__ == "ParameterNotFound":
+            return None
+        raise TokenUnavailable(f"could not read {name}: {type(exc).__name__}") from None
+    value = str((response.get("Parameter") or {}).get("Value") or "").strip()
+    return value or None
 
 
 def _secure_parameter(var: str, *, client: Any | None = None) -> str:
@@ -1498,6 +1541,7 @@ def effective_settings() -> dict[str, Any]:
     """
     names = [
         JOBS_QUEUE_URL_VAR,
+        IDENTITY_PARAMETER_VAR,
         *TOKEN_PARAMETER_VARS.values(),
         *RAILWAY_TOKEN_PARAMETER_VARS.values(),
         TURNSTILE_TOKEN_PARAMETER_VAR,
