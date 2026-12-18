@@ -25,7 +25,6 @@ callers switch, and the API is redeployed again. A compromised rotation is
 one write: NAME takes the new value and NAME_PREVIOUS is emptied, and the
 401s until the redeploy are the price.
 
-The worker writes new values with a Doppler token of the rotator service
 account, traded for an STS token that names its role (oidc.py), when the
 parameter DOPPLER_IDENTITY_PARAMETER names holds the account's identity id.
 Until it does, it uses a stored Doppler token of its own, one per config,
