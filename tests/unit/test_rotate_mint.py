@@ -129,8 +129,8 @@ def fakes(rotate: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     real_for_entry = rotate.minting.for_entry
 
-    def for_entry(entry: dict, run: Any, api: Any) -> Any:
-        real_for_entry(entry, run, api)  # the spec is still checked
+    def for_entry(entry: dict, run: Any, api: Any, current: Any = None) -> Any:
+        real_for_entry(entry, run, api, current)  # the spec is still checked
         if not entry.get("mint"):
             return None
         name = next(
@@ -243,7 +243,7 @@ def test_a_minted_secret_outside_doppler_needs_a_parameter(
     entry = {**INVENTORY["secrets"]["ROTATOR_TOKEN"]}
     del entry["parameter"]
     inv = {**INVENTORY, "secrets": {**INVENTORY["secrets"], "ROTATOR_TOKEN": entry}}
-    with pytest.raises(SystemExit, match="names no parameter"):
+    with pytest.raises(SystemExit, match="names no parameter or doppler"):
         rotate.cmd_rotate(_args(provider=None, names=["ROTATOR_TOKEN"]), inv)
     assert fakes["minted"] == []
 
@@ -278,3 +278,36 @@ def test_ssm_put_sends_the_value_on_stdin(
     assert stdin == "the-value" and "the-value" not in cmd
     assert cmd[cmd.index("--value") + 1] == "file:///dev/stdin"
     assert "SecureString" in cmd and "--overwrite" in cmd
+
+
+def test_a_minted_secret_held_in_another_doppler_project_goes_there(
+    rotate: Any, fakes: dict
+) -> None:
+    entry = {**INVENTORY["secrets"]["ROTATOR_TOKEN"]}
+    del entry["parameter"]
+    entry["doppler"] = "rotator-cog/prd"
+    inv = {**INVENTORY, "secrets": {**INVENTORY["secrets"], "ROTATOR_TOKEN": entry}}
+    rotate.cmd_rotate(_args(provider=None, names=["ROTATOR_TOKEN"]), inv)
+    assert fakes["stored"] == [("prd", "ROTATOR_TOKEN", "value-ROTATOR_TOKEN")]
+    assert fakes["put"] == []
+
+
+def test_a_minter_reads_the_current_value_from_the_vault(
+    rotate: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(rotate, "run", lambda cmd, **kw: calls.append(cmd) or "value")
+    assert rotate.doppler_get("proj", "prd", "GOOGLE_KEY") == "value"
+    assert calls == [
+        [
+            "doppler",
+            "secrets",
+            "get",
+            "GOOGLE_KEY",
+            "--project",
+            "proj",
+            "--config",
+            "prd",
+            "--plain",
+        ]
+    ]

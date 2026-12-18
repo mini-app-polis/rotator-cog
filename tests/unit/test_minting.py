@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -244,3 +245,231 @@ def test_choose_with_nothing_listed_asks_nothing() -> None:
         raise AssertionError("asked")
 
     assert minting.choose([], never) == []
+
+
+RAILWAY_SPEC = {
+    "project_id": "proj-1",
+    "environment": "production",
+    "name": "github-iac",
+}
+
+
+class FakeRailway:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+        self.tokens = [
+            {
+                "id": "t-old",
+                "name": "github-iac-2025-12",
+                "createdAt": "2025-12-01",
+                "environmentId": "env-p",
+            },
+            {
+                "id": "t-dev",
+                "name": "rotator-dev-2026-01",
+                "createdAt": "2026-01-01",
+                "environmentId": "env-d",
+            },
+            {
+                "id": "t-other",
+                "name": "api-redeploy-2026-10",
+                "createdAt": "2026-10-01",
+                "environmentId": "env-p",
+            },
+        ]
+
+    def __call__(self, cmd: list[str]) -> str:
+        assert cmd[:7] == [
+            "env",
+            "-u",
+            "RAILWAY_TOKEN",
+            "-u",
+            "RAILWAY_API_TOKEN",
+            "railway",
+            "api",
+        ]
+        document, variables = cmd[7], json.loads(cmd[cmd.index("--variables") + 1])
+        self.calls.append((document, variables))
+        if "environments" in document:
+            nodes = [
+                {"id": "env-p", "name": "production"},
+                {"id": "env-d", "name": "development"},
+            ]
+            return json.dumps(
+                {
+                    "data": {
+                        "project": {
+                            "environments": {"edges": [{"node": n} for n in nodes]}
+                        }
+                    }
+                }
+            )
+        if "projectTokenCreate" in document:
+            self.tokens.append(
+                {
+                    **variables["input"],
+                    "id": "t-new",
+                    "createdAt": "2026-12-18",
+                    "environmentId": variables["input"]["environmentId"],
+                }
+            )
+            return json.dumps({"data": {"projectTokenCreate": "rw-new-value"}})
+        if "projectTokens" in document:
+            return json.dumps(
+                {
+                    "data": {
+                        "projectTokens": {"edges": [{"node": t} for t in self.tokens]}
+                    }
+                }
+            )
+        if "projectTokenDelete" in document:
+            return json.dumps({"data": {"projectTokenDelete": True}})
+        raise AssertionError(document)
+
+
+def test_a_railway_project_token_is_created_for_its_environment() -> None:
+    railway = FakeRailway()
+    new = minting.RailwayProjectToken(RAILWAY_SPEC, railway).mint(TODAY)
+    assert new.value == "rw-new-value" and new.slug == "t-new"
+    (create,) = [v for d, v in railway.calls if "projectTokenCreate" in d]
+    assert create == {
+        "input": {
+            "projectId": "proj-1",
+            "environmentId": "env-p",
+            "name": "github-iac-2026-12",
+        }
+    }
+
+
+def test_a_railway_tokens_others_are_its_environments_only() -> None:
+    railway = FakeRailway()
+    minter = minting.RailwayProjectToken(RAILWAY_SPEC, railway)
+    assert [t.slug for t in minter.others("t-new")] == ["t-old", "t-other"]
+    minter.revoke("t-old")
+    assert railway.calls[-1] == (
+        "mutation($id: String!) { projectTokenDelete(id: $id) }",
+        {"id": "t-old"},
+    )
+
+
+def test_an_unknown_railway_environment_is_an_error() -> None:
+    minter = minting.RailwayProjectToken(
+        {**RAILWAY_SPEC, "environment": "staging"}, FakeRailway()
+    )
+    with pytest.raises(minting.MintError, match="staging"):
+        minter.mint(TODAY)
+
+
+def test_a_railway_answer_without_the_token_is_an_error() -> None:
+    def no_token(cmd: list[str]) -> str:
+        if "environments" in cmd[7]:
+            return FakeRailway()(cmd)
+        return json.dumps({"errors": [{"message": "Not Authorized"}]})
+
+    with pytest.raises(minting.MintError, match="no project token"):
+        minting.RailwayProjectToken(RAILWAY_SPEC, no_token).mint(TODAY)
+
+
+CURRENT_KEY = json.dumps(
+    {"client_email": "fleet@proj.iam.gserviceaccount.com", "private_key_id": "k-old"}
+)
+
+
+class FakeGcloud:
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    def __call__(self, cmd: list[str]) -> str:
+        self.calls.append(cmd)
+        if cmd[4] == "create":
+            Path(cmd[5]).write_text(
+                json.dumps(
+                    {
+                        "private_key_id": "k-new",
+                        "private_key": "x",
+                        "client_email": "fleet@proj.iam.gserviceaccount.com",
+                    },
+                    indent=2,
+                )
+            )
+            return ""
+        if cmd[4] == "list":
+            return json.dumps(
+                [
+                    {
+                        "name": "projects/p/serviceAccounts/fleet/keys/k-old",
+                        "validAfterTime": "2025-10-23",
+                    },
+                    {
+                        "name": "projects/p/serviceAccounts/fleet/keys/k-new",
+                        "validAfterTime": "2026-12-18",
+                    },
+                ]
+            )
+        return ""
+
+
+def test_a_google_key_is_created_for_the_current_keys_account_and_stored_on_one_line() -> (
+    None
+):
+    gcloud = FakeGcloud()
+    new = minting.GcloudServiceAccountKey(gcloud, lambda: CURRENT_KEY).mint(TODAY)
+    assert new.slug == "k-new"
+    assert "\n" not in new.value and json.loads(new.value)["private_key_id"] == "k-new"
+    create = gcloud.calls[0]
+    assert create[:5] == ["gcloud", "iam", "service-accounts", "keys", "create"]
+    assert "--iam-account=fleet@proj.iam.gserviceaccount.com" in create
+    # The key file is gone once read.
+    assert not Path(create[5]).exists()
+
+
+def test_a_google_keys_others_and_revoke() -> None:
+    gcloud = FakeGcloud()
+    minter = minting.GcloudServiceAccountKey(gcloud, lambda: CURRENT_KEY)
+    assert [t.slug for t in minter.others("k-new")] == ["k-old"]
+    minter.revoke("k-old")
+    assert gcloud.calls[-1] == [
+        "gcloud",
+        "iam",
+        "service-accounts",
+        "keys",
+        "delete",
+        "k-old",
+        "--iam-account=fleet@proj.iam.gserviceaccount.com",
+        "--quiet",
+    ]
+
+
+def test_a_google_key_needs_a_current_key_naming_its_account() -> None:
+    with pytest.raises(minting.MintError, match="no current key"):
+        minting.GcloudServiceAccountKey(FakeGcloud(), None).mint(TODAY)
+    with pytest.raises(minting.MintError, match="names no service account"):
+        minting.GcloudServiceAccountKey(FakeGcloud(), lambda: "{}").mint(TODAY)
+
+
+def test_for_entry_builds_the_railway_and_google_minters() -> None:
+    assert isinstance(
+        minting.for_entry(
+            {"mint": {"railway-project-token": RAILWAY_SPEC}}, FakeCli(), FakeApi()
+        ),
+        minting.RailwayProjectToken,
+    )
+    assert isinstance(
+        minting.for_entry(
+            {"mint": {"gcloud-service-account-key": {}}}, FakeCli(), FakeApi()
+        ),
+        minting.GcloudServiceAccountKey,
+    )
+
+
+def test_choose_puts_this_secrets_tokens_first_and_marks_them(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    tokens = [
+        minting.Token("o", "api-redeploy-2026-10"),
+        minting.Token("m", "github-iac-2025-12"),
+    ]
+    assert minting.choose(tokens, lambda prompt: "1", "github-iac") == ["m"]
+    out = capsys.readouterr().out
+    assert "1. github-iac-2025-12" in out and "named like this secret's" in out
+    assert "2. api-redeploy-2026-10  created ?\n" in out

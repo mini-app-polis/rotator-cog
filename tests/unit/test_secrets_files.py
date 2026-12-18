@@ -78,7 +78,9 @@ def test_every_mint_is_a_manual_secret_with_a_valid_spec() -> None:
         assert entry["kind"] == "manual", f"{name}: only a manual secret is minted"
         assert minting.for_entry(entry, never, never) is not None, name
         if entry.get("configs") == []:
-            assert entry.get("parameter"), f"{name}: held outside Doppler, no parameter"
+            assert entry.get("parameter") or entry.get("doppler"), (
+                f"{name}: held outside the vault, no parameter or doppler"
+            )
 
 
 def test_every_minted_secret_held_in_doppler_has_a_check() -> None:
