@@ -32,6 +32,12 @@ delete the file once it is stored.
 --provider rotates every manual secret of one provider, in both configs, in
 one run, so a person signs in to the provider's console once.
 
+A manual secret whose entry has ``mint`` is minted here instead, with the
+provider's CLI or API under the owner's own login (rotator_cog.minting):
+the new value goes straight to where it is held, and the old one is revoked
+here too, picked from the provider's list. An entry held outside Doppler
+names its Parameter Store ``parameter``, and the value is put there.
+
 After the values are stored, the services the entries list are redeployed
 on Railway, once Railway shows the new values, as the worker does, with the
 rotator's project token for the config (read from Doppler rotator-cog/prd
@@ -62,7 +68,9 @@ import os
 import secrets as pysecrets
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
+import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -77,7 +85,7 @@ INVENTORY = ROOT / "secrets" / "inventory.yaml"
 # The repository's own package, standard library only: the events it
 # writes, and entries resolved per config.
 sys.path.insert(0, str(ROOT / "src"))
-from rotator_cog import entries, events  # noqa: E402
+from rotator_cog import entries, events, minting  # noqa: E402
 from rotator_cog import railway as railway_mod  # noqa: E402
 
 AWS_PROFILE = os.environ.get("AWS_PROFILE", "miniapppolis")
@@ -94,6 +102,7 @@ RAILWAY_TOKEN_NAMES = {
 SYNC_TIMEOUT_SECONDS = 120.0
 DEPLOY_TIMEOUT_SECONDS = 240.0
 USER_AGENT = "mini-app-polis-rotate/1"  # Cloudflare blocks default library UAs
+DOPPLER_API = "https://api.doppler.com"
 
 
 # --------------------------------------------------------------------------
@@ -234,6 +243,70 @@ def doppler_names(project: str, config: str) -> set[str]:
     data = json.loads(out)
     names = set(data) if isinstance(data, (dict, list)) else set()
     return names - {"DOPPLER_PROJECT", "DOPPLER_CONFIG", "DOPPLER_ENVIRONMENT"}
+
+
+def doppler_api(method: str, path: str, body: Mapping | None = None):
+    """Doppler's API with the owner's own CLI login: for what the CLI has no
+    command for. Errors name the request, never a body."""
+    token = run(["doppler", "configure", "get", "token", "--plain"]).strip()
+    request = urllib.request.Request(
+        DOPPLER_API + path,
+        method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    del token
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        raise SystemExit(f"failed: Doppler API {method} {path}: {exc.code}") from None
+    except urllib.error.URLError as exc:
+        raise SystemExit(f"failed: Doppler API {method} {path}: {exc.reason}") from None
+    return json.loads(raw) if raw.strip() else None
+
+
+def ssm_put(name: str, value: str) -> None:
+    """Put ``value`` in Parameter Store on stdin, never as an argument."""
+    run(
+        [
+            "aws",
+            "--profile",
+            AWS_PROFILE,
+            "ssm",
+            "put-parameter",
+            "--name",
+            name,
+            "--type",
+            "SecureString",
+            "--overwrite",
+            "--value",
+            "file:///dev/stdin",
+        ],
+        stdin=value,
+    )
+
+
+def revoke_old(minter: minting.Minter, keep: str) -> bool:
+    """Revoke the old tokens the person picks; True once none is left to."""
+    try:
+        old = minter.others(keep)
+    except minting.MintError as exc:
+        print(f"   could not list the old tokens: {exc}")
+        return False
+    if not old:
+        print("   no old token to revoke")
+        return True
+    picked = minting.choose(old, input)
+    for slug in picked:
+        minter.revoke(slug)
+        print(f"   revoked {slug}")
+    return bool(picked)
 
 
 def railway_token(config: str) -> str:
@@ -504,11 +577,19 @@ def rotate_config(
             sys.exit("--value-file takes exactly one manual or provider-api secret")
         files[next(iter(chosen))] = bare
     for n in files:
+        if n in chosen and chosen[n].get("mint"):
+            sys.exit(f"--value-file names {n}, which rotate.py mints itself")
         if n not in chosen and not provider_run:
             sys.exit(f"--value-file names {n}, which is not being rotated")
         if n in chosen and chosen[n]["kind"] not in ("manual", "provider-api"):
             sys.exit("--value-file takes only manual or provider-api secrets")
     for n, e in chosen.items():
+        try:
+            minting.for_entry(e, run, doppler_api)
+        except minting.MintError as exc:
+            sys.exit(f"{n}: {exc}")
+        if e.get("mint") and not e["configs"] and not e.get("parameter"):
+            sys.exit(f"{n} is held outside Doppler and names no parameter")
         if e["configs"] and cfg not in e["configs"]:
             sys.exit(f"{n} is not held in Doppler {cfg} (configs: {e['configs']})")
     mode = "compromised" if args.compromised else "routine"
@@ -516,7 +597,8 @@ def rotate_config(
     print(f"{mode} rotation, Doppler {project}/{cfg}:")
     redeploy: set[str] = set()
     for n, e in sorted(chosen.items(), key=lambda kv: (kv[1]["tier"], kv[0])):
-        print(f"  t{e['tier']} {n} ({e['kind']})")
+        how = ", minted here" if e.get("mint") else ""
+        print(f"  t{e['tier']} {n} ({e['kind']}{how})")
         redeploy |= set(e["redeploy"])
     if redeploy:
         print(f"  then redeploy: {', '.join(sorted(redeploy))}")
@@ -579,6 +661,25 @@ def rotate_config(
                         "Inactive",
                     )
                     print(f"   old key {old} deactivated")
+        elif kind == "manual" and e.get("mint"):
+            minter = minting.for_entry(e, run, doppler_api)
+            assert minter is not None
+            try:
+                new = minter.mint(dt.date.today())
+            except minting.MintError as exc:
+                print(f"   not minted: {exc}")
+                continue
+            if e["configs"]:
+                doppler_set(project, cfg, n, new.value)
+                state["digests"][n] = railway_mod.digest(new.value)
+            else:
+                ssm_put(e["parameter"], new.value)
+            state.update(stored=True, minter=minter, new_slug=new.slug)
+            del new
+            print("   minted and stored")
+            if args.compromised:
+                print("   REVOKE NOW: the old token, from the provider's list")
+                state["revoked"] = revoke_old(minter, state["new_slug"])
         elif kind in ("manual", "provider-api"):
             # A provider-api secret is the worker's to rotate; by hand, it is
             # minted in the provider's console like a manual one.
@@ -673,6 +774,13 @@ def rotate_config(
                 )
                 print(f"{n}: old key {old} deleted")
             state["revoked"] = True
+        elif "minter" in state and "revoked" not in state:
+            if state.get("verified") is False:
+                print(f"{n}: verify failed, old token left active")
+                state["revoked"] = False
+                continue
+            print(f"{n}: revoke the old token")
+            state["revoked"] = revoke_old(state["minter"], state["new_slug"])
         elif e["kind"] in ("manual", "provider-api") and "revoked" not in state:
             print(f"{n}: revoke the old value — {e.get('revoke', 'at the provider')}")
             state["revoked"] = confirm("   revoked?")

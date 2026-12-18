@@ -51,7 +51,10 @@ Each run:
 
 1. **Mint and store.** Machine keys and generated values are minted here
    and piped to Doppler. AWS keys are minted with
-   `aws iam create-access-key`. A console-issued value
+   `aws iam create-access-key`. A manual secret whose entry has `mint` is
+   minted with the provider's CLI or API under your own login (Doppler's
+   tokens, with `doppler`), and one held outside Doppler is put in its
+   Parameter Store `parameter`. A console-issued value
    is pasted at a hidden prompt.
 2. **Redeploy.** The script lists the Railway services that read the
    secret at boot and waits until they have been redeployed. Lambda
@@ -59,9 +62,10 @@ Each run:
 3. **Verify.** The inventory's `verify` command runs under `doppler run`,
    so the value reaches it as an environment variable. Machine keys are
    checked against `GET /v1/identity/whoami`.
-4. **Revoke the old value.** Old AWS keys are deleted automatically. For
-   console-issued values the script prints the step and asks for
-   confirmation.
+4. **Revoke the old value.** Old AWS keys are deleted automatically. For a
+   minted secret the script lists the provider's other tokens and revokes
+   the ones you pick. For console-issued values it prints the step and asks
+   for confirmation.
 5. **Record.** One event per secret goes to the API. A rotation is
    `ok` if its check passed and `failed` if it did not. One with no
    automatic check is recorded `unchecked`: it counts as rotated, and a
