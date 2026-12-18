@@ -1,3 +1,10 @@
+## [1.44.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.44.0...v1.44.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **rotate:** refuse a malformed Doppler location and report a Google key that cannot be read back ([47974b4](https://github.com/mini-app-polis/rotator-cog/commit/47974b402489d7b9f01dedded69c9c488930eaf5))
+
 # [1.44.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.43.0...v1.44.0) (2026-12-18)
 
 
