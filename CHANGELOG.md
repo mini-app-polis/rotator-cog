@@ -1,3 +1,11 @@
+# [1.41.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.40.1...v1.41.0) (2026-12-18)
+
+
+### Features
+
+* **rotate:** check Doppler tokens with /v3/me and require a check wherever a provider offers one ([09d4886](https://github.com/mini-app-polis/rotator-cog/commit/09d4886448c5369ba3f89f5ece87c8f2366c0a67))
+* **rotate:** mint Doppler tokens with the CLI and API, and re-check providers when due ([dd5e999](https://github.com/mini-app-polis/rotator-cog/commit/dd5e99962e0601a407e2e0e19c30774a6b5c1f2f))
+
 ## [1.40.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.40.0...v1.40.1) (2026-12-17)
 
 
