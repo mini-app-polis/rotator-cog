@@ -174,6 +174,104 @@ def test_an_empty_parameter_is_no_token(monkeypatch: pytest.MonkeyPatch) -> None
         worker.doppler_token("prd", client=FakeSsm(value=None))
 
 
+IDENTITY_PARAMETER = "/mini-app-polis/rotator-cog/prd/ROTATOR_DOPPLER_IDENTITY"
+IDENTITY = "11111111-2222-3333-4444-555555555555"
+
+
+class ByName(FakeSsm):
+    """A parameter store holding some names; any other is ParameterNotFound."""
+
+    class ParameterNotFound(Exception):
+        pass
+
+    def __init__(self, held: dict[str, str | None], error: Exception | None = None):
+        super().__init__(error=error)
+        self.held = held
+
+    def get_parameter(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        if kwargs["Name"] not in self.held:
+            raise self.ParameterNotFound(kwargs["Name"])
+        return {"Parameter": {"Value": self.held[kwargs["Name"]]}}
+
+
+def test_with_an_identity_the_token_is_traded_by_oidc_for_either_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DOPPLER_IDENTITY_PARAMETER", IDENTITY_PARAMETER)
+    monkeypatch.setenv("DOPPLER_TOKEN_DEV_PARAMETER", "/rotator/DOPPLER_TOKEN_DEV")
+    ssm = ByName({IDENTITY_PARAMETER: IDENTITY + "\n"})
+    traded: list[str] = []
+
+    def oidc(identity: str) -> str:
+        traded.append(identity)
+        return "dp.sa.traded"
+
+    assert worker.doppler_token("prd", client=ssm, oidc=oidc) == "dp.sa.traded"
+    assert worker.doppler_token("dev", client=ssm, oidc=oidc) == "dp.sa.traded"
+    assert traded == [IDENTITY, IDENTITY]
+    # The stored tokens are not read.
+    assert {c["Name"] for c in ssm.calls} == {IDENTITY_PARAMETER}
+
+
+@pytest.mark.parametrize(
+    "held", [{}, {IDENTITY_PARAMETER: None}, {IDENTITY_PARAMETER: " "}]
+)
+def test_without_an_identity_the_stored_token_is_used(
+    monkeypatch: pytest.MonkeyPatch, held: dict[str, str | None]
+) -> None:
+    monkeypatch.setenv("DOPPLER_IDENTITY_PARAMETER", IDENTITY_PARAMETER)
+    monkeypatch.setenv("DOPPLER_TOKEN_PRD_PARAMETER", "/rotator/DOPPLER_TOKEN_PRD")
+    ssm = ByName({**held, "/rotator/DOPPLER_TOKEN_PRD": TOKEN})
+
+    def oidc(_identity: str) -> str:
+        raise AssertionError("no identity, no trade")
+
+    assert worker.doppler_token("prd", client=ssm, oidc=oidc) == TOKEN
+
+
+def test_no_identity_variable_reads_only_the_stored_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DOPPLER_IDENTITY_PARAMETER", raising=False)
+    monkeypatch.setenv("DOPPLER_TOKEN_PRD_PARAMETER", "/rotator/DOPPLER_TOKEN_PRD")
+    ssm = FakeSsm()
+    assert worker.doppler_token("prd", client=ssm) == TOKEN
+    assert ssm.calls == [{"Name": "/rotator/DOPPLER_TOKEN_PRD", "WithDecryption": True}]
+
+
+def test_a_failed_identity_read_is_no_token_and_names_no_aws_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DOPPLER_IDENTITY_PARAMETER", IDENTITY_PARAMETER)
+    with pytest.raises(worker.TokenUnavailable) as caught:
+        worker.doppler_token("prd", client=ByName({}, error=RuntimeError(TOKEN)))
+    assert IDENTITY_PARAMETER in str(caught.value)
+    assert TOKEN not in str(caught.value)
+
+
+def test_a_failed_trade_is_no_token_and_carries_no_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rotator_cog import oidc as oidc_mod
+
+    monkeypatch.setenv("DOPPLER_IDENTITY_PARAMETER", IDENTITY_PARAMETER)
+
+    def oidc(_identity: str) -> str:
+        raise oidc_mod.OidcError("trade the STS token at Doppler: HTTP 401")
+
+    with pytest.raises(
+        worker.TokenUnavailable, match="Doppler by OIDC: .*HTTP 401"
+    ) as caught:
+        worker.doppler_token(
+            "prd", client=ByName({IDENTITY_PARAMETER: IDENTITY}), oidc=oidc
+        )
+    assert IDENTITY not in str(caught.value)
+    assert caught.value.__cause__ is None
+
+
 # -- one job ---------------------------------------------------------------
 
 
