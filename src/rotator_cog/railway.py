@@ -85,9 +85,18 @@ class RailwayError(RuntimeError):
     """Railway refused, failed or timed out. Names and statuses, never values."""
 
 
+#: Fixed: a digest is only compared within one run, never stored.
+_DIGEST_SALT = b"rotator-cog/compare"
+
+
 def digest(value: str) -> str:
-    """A value's SHA-256, how a variable is compared without being kept."""
-    return hashlib.sha256(value.encode()).hexdigest()
+    """A fingerprint of a value, how a variable is compared without being kept.
+
+    PBKDF2 rather than a bare hash: the values are secrets, and a fingerprint
+    that is slow to reverse is the right kind for them even though it is only
+    compared within one run.
+    """
+    return hashlib.pbkdf2_hmac("sha256", value.encode(), _DIGEST_SALT, 1000).hex()
 
 
 class Railway:
