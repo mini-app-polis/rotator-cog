@@ -1,3 +1,18 @@
+# [1.43.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.42.0...v1.43.0) (2026-12-18)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.27.0 ([1b53361](https://github.com/mini-app-polis/rotator-cog/commit/1b53361f17c76a9580ac4cf47d65deaea3a011ec))
+* **railway:** fingerprint values with PBKDF2 instead of a bare SHA-256 ([651af0c](https://github.com/mini-app-polis/rotator-cog/commit/651af0c033a46adfcc14d8ce5a3e42d79014b6a8))
+* **rotate:** keep password URLs out of hashing, match the pg-roles environment to the config ([e0ad1c9](https://github.com/mini-app-polis/rotator-cog/commit/e0ad1c9e9809c73e195658ed78015c7f1cc03413))
+
+
+### Features
+
+* **rotate:** mint Discord webhooks with the bot, take .pem downloads, renew Spotify and TIDAL in the run, and fall back to the console ([542f9cb](https://github.com/mini-app-polis/rotator-cog/commit/542f9cb3d3db24381b01bb9598ebccd2369ffcff))
+* **rotate:** rotate a Railway Postgres database in one pg-roles run through railway api ([cece7b2](https://github.com/mini-app-polis/rotator-cog/commit/cece7b288273081eadcd1f0a733d16836c79bf29))
+
 # [1.42.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.41.0...v1.42.0) (2026-12-18)
 
 
