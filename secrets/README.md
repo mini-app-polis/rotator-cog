@@ -222,7 +222,7 @@ Work tier by tier. Rotate each tier with
    invalidated them, so the IaC applies and db-drill stay broken until
    this is done.
 1. **Identity, data, infrastructure.** This covers the Clerk secret key,
-   both Postgres passwords (use Railway's Regenerate, never a hand edit),
+   both Postgres passwords (`rotate.py pg-roles`, which has Railway regenerate the superuser; never a hand edit),
    the four AWS keys, the Google service-account keys, Brevo, and every
    machine key.
 2. **Money and third parties.** This covers the model API keys, Asana,
