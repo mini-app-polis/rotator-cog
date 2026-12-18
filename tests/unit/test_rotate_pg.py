@@ -246,3 +246,9 @@ def test_the_redeploy_waits_for_doppler_to_reach_the_service(
     calls = world["railway"].calls
     first_redeploy = calls.index("serviceInstanceRedeploy")
     assert calls[first_redeploy - 1] == "variables"
+
+
+def test_a_database_in_another_environment_is_refused(rotate: Any, world: dict) -> None:
+    with pytest.raises(SystemExit, match="not development"):
+        rotate.cmd_pg_roles(_args(config="dev"), INVENTORY)
+    assert world["railway"].calls == []

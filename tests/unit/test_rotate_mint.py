@@ -472,4 +472,4 @@ def test_http_json_errors_name_the_host_not_the_path(
         rotate.http_json(
             "GET", "https://discord.com/api/webhooks/1/secret-token", {}, None
         )
-    assert "discord.com" in str(err.value) and "secret-token" not in str(err.value)
+    assert str(err.value) == "GET discord.com: 403"

@@ -1101,7 +1101,8 @@ def rotate_role(admin: str, current: str, password: str) -> str:
 def wait_for_sync(
     project_id: str, env_id: str, service_id: str, synced: Mapping[str, str]
 ) -> None:
-    """Wait until the service shows every URL Doppler synced to it, so a
+    """Wait until the service shows every URL Doppler synced to it (``synced``
+    maps each name to its new value, compared in memory only), so a
     redeploy picks the new ones up. A service that reads none of them, or
     that has not caught up in two minutes, is redeployed anyway."""
     deadline = time.monotonic() + SYNC_TIMEOUT_SECONDS
@@ -1111,11 +1112,7 @@ def wait_for_sync(
             "projectId: $p, environmentId: $e, serviceId: $s) }",
             {"p": project_id, "e": env_id, "s": service_id},
         )["variables"]
-        stale = [
-            n
-            for n, want in synced.items()
-            if n in values and railway_mod.digest(values[n]) != want
-        ]
+        stale = [n for n, want in synced.items() if n in values and values[n] != want]
         del values
         if not stale or time.monotonic() >= deadline:
             return
@@ -1151,11 +1148,17 @@ def cmd_pg_roles(args, inv) -> int:
     oks: list[bool] = []
     first_minted = events.now()
     proxy_made: str | None = None
-    # Digests of the URLs written to Doppler, to wait for its sync to Railway.
+    # The URLs written to Doppler, held only in memory, to wait for its sync
+    # to Railway.
     synced: dict[str, str] = {}
     env_id = ""
     ids: dict[str, str] = {}
 
+    if db and db["environment"] != RAILWAY_ENVIRONMENTS[cfg]:
+        sys.exit(
+            f"{args.name}'s database is in Railway {db['environment']}, "
+            f"not {RAILWAY_ENVIRONMENTS[cfg]} ({cfg})"
+        )
     if db:
         env_id, ids = railway_ids(db["project_id"], db["environment"])
         wanted = [db["service"], *(h["service"] for h in held_on_railway)]
@@ -1250,8 +1253,9 @@ def cmd_pg_roles(args, inv) -> int:
             minted = events.now()
             new_url = rotate_role(admin, current, pysecrets.token_hex(24))
             doppler_set(project, cfg, var, new_url)
-            synced[var] = railway_mod.digest(new_url)
-            # The URL's own host is private (*.railway.internal); check over the admin's public host.
+            synced[var] = new_url
+            # The URL's own host is private (*.railway.internal); check over
+            # the admin's public host.
             ok = wait_for_psql(
                 _with_password(
                     new_url,
@@ -1317,7 +1321,8 @@ def cmd_pg_roles(args, inv) -> int:
             )
             del new_url
             print(
-                f"{h['name']} on {h['service']}: role {role} rotated, {'verified' if ok else 'VERIFY FAILED'}"
+                f"{h['name']} on {h['service']}: role {role} rotated, "
+                f"{'verified' if ok else 'VERIFY FAILED'}"
             )
             oks.append(ok)
         del admin
