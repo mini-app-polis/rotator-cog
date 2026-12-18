@@ -21,6 +21,7 @@ rotator itself holds no credential that mints anything.
         environment: production
         name: github-iac
       gcloud-service-account-key: {}  # the account is the current key's
+      discord-webhook: {bot_token: DISCORD_BOT_TOKEN}  # in the old one's channel
 
 ``name`` is a prefix: each new token is named ``<name>-<year>-<month>``.
 
@@ -43,6 +44,9 @@ Run = Callable[[list[str]], str]
 #: Calls Doppler's API as (method, path, JSON body or None) and returns the
 #: parsed answer (None when there is none); raises on an error.
 Api = Callable[[str, str, Mapping[str, Any] | None], Any]
+#: A JSON request as (method, URL, headers, body or None): the parsed answer,
+#: or MintError naming the request (never its body or URL path).
+Http = Callable[[str, str, Mapping[str, str], Mapping[str, Any] | None], Any]
 
 ACCESS = ("read", "read/write")
 
@@ -392,17 +396,87 @@ class GcloudServiceAccountKey:
         )
 
 
+DISCORD_API = "https://discord.com/api/v10"
+
+
+class DiscordWebhook:
+    """A channel webhook, made by the fleet's Discord bot in the channel the
+    current webhook posts to, with the same name. The old one is deleted with
+    its own URL, which needs no bot."""
+
+    def __init__(
+        self,
+        spec: Mapping[str, Any],
+        http: Http | None,
+        current: Callable[[], str] | None,
+        read: Callable[[str], str] | None,
+    ) -> None:
+        _require(spec, "discord-webhook", ("bot_token",))
+        self.bot_token_name = str(spec["bot_token"])
+        self.http, self.current, self.read = http, current, read
+        self._old: dict[str, Any] | None = None
+        self._old_url: str | None = None
+
+    def _old_hook(self) -> dict[str, Any]:
+        if self._old is None:
+            if self.http is None or self.current is None:
+                raise MintError("no current webhook to follow")
+            self._old_url = self.current().strip()
+            answer = self.http("GET", self._old_url, {}, None)
+            if not isinstance(answer, Mapping) or not answer.get("channel_id"):
+                raise MintError("the current webhook names no channel")
+            self._old = dict(answer)
+        return self._old
+
+    def mint(self, today: dt.date) -> Minted:
+        old = self._old_hook()
+        if self.read is None or self.http is None:
+            raise MintError("no bot token to make a webhook with")
+        token = self.read(self.bot_token_name).strip()
+        answer = self.http(
+            "POST",
+            f"{DISCORD_API}/channels/{old['channel_id']}/webhooks",
+            {"Authorization": f"Bot {token}"},
+            {"name": old.get("name") or "mini-app-polis"},
+        )
+        del token
+        try:
+            hook_id, hook_token = str(answer["id"]), str(answer["token"])
+        except (KeyError, TypeError):
+            raise MintError("Discord made no webhook") from None
+        return Minted(
+            value=f"https://discord.com/api/webhooks/{hook_id}/{hook_token}",
+            slug=hook_id,
+        )
+
+    def others(self, keep: str) -> list[Token]:
+        old = self._old_hook()
+        if str(old.get("id")) == keep:
+            return []
+        return [Token(str(old.get("id")), str(old.get("name") or ""), "")]
+
+    def revoke(self, slug: str) -> None:
+        old = self._old_hook()
+        if str(old.get("id")) != slug or self.http is None or self._old_url is None:
+            raise MintError("only the webhook this one replaced can be deleted")
+        self.http("DELETE", self._old_url, {}, None)
+
+
 def for_entry(
     entry: Mapping[str, Any],
     run: Run,
     api: Api,
     current: Callable[[], str] | None = None,
+    read: Callable[[str], str] | None = None,
+    http: Http | None = None,
 ) -> Minter | None:
     """The minter an entry's ``mint`` names, or None when it has none.
 
     ``current`` reads the secret's current value, for a minter that needs
-    something from it (the service account a Google key belongs to); it is
-    called only when minting.
+    something from it (the service account a Google key belongs to, the
+    channel a webhook posts to); ``read`` reads another value from the same
+    config (the bot token); ``http`` makes a JSON request. None of them is
+    called until a minter is used.
     """
     spec = entry.get("mint")
     if not spec:
@@ -418,6 +492,8 @@ def for_entry(
         return RailwayProjectToken(args or {}, run)
     if kind == "gcloud-service-account-key":
         return GcloudServiceAccountKey(run, current)
+    if kind == "discord-webhook":
+        return DiscordWebhook(args or {}, http, current, read)
     raise MintError(f"unknown mint {kind}")
 
 

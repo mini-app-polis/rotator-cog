@@ -129,8 +129,8 @@ def fakes(rotate: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     real_for_entry = rotate.minting.for_entry
 
-    def for_entry(entry: dict, run: Any, api: Any, current: Any = None) -> Any:
-        real_for_entry(entry, run, api, current)  # the spec is still checked
+    def for_entry(entry: dict, run: Any, api: Any, *rest: Any) -> Any:
+        real_for_entry(entry, run, api, *rest)  # the spec is still checked
         if not entry.get("mint"):
             return None
         name = next(
@@ -311,3 +311,165 @@ def test_a_minter_reads_the_current_value_from_the_vault(
             "--plain",
         ]
     ]
+
+
+def test_a_failed_mint_falls_back_to_the_console_prompt(
+    rotate: Any, fakes: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Refused(FakeMinter):
+        def mint(self, today: Any) -> minting.Minted:
+            raise minting.MintError("Missing Permissions")
+
+    monkeypatch.setattr(
+        rotate.minting,
+        "for_entry",
+        lambda entry, *rest: Refused(fakes, "x") if entry.get("mint") else None,
+    )
+    fakes["answers"] = ["y"]
+    rotate.cmd_rotate(_args(provider=None, names=["DOPPLER_PAGES"]), INVENTORY)
+    assert fakes["stored"] == [("prd", "DOPPLER_PAGES", "typed-value")]
+
+
+def test_a_value_taken_at_the_prompt_goes_to_its_doppler_config(
+    rotate: Any, fakes: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inv = {
+        **INVENTORY,
+        "secrets": {
+            "ROTATOR_TURNSTILE": {
+                "kind": "manual",
+                "provider": "cloudflare",
+                "tier": 2,
+                "configs": [],
+                "doppler": "rotator-cog/prd",
+            }
+        },
+    }
+    stored: list = []
+    monkeypatch.setattr(
+        rotate,
+        "doppler_set",
+        lambda project, config, name, value: stored.append(
+            (project, config, name, value)
+        ),
+    )
+    rotate.cmd_rotate(_args(provider=None, names=["ROTATOR_TURNSTILE"]), inv)
+    assert stored == [("rotator-cog", "prd", "ROTATOR_TURNSTILE", "typed-value")]
+
+
+def test_a_download_entry_takes_the_new_file_and_deletes_it(
+    rotate: Any, fakes: dict, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(rotate, "DOWNLOADS", tmp_path)
+    old = tmp_path / "old.pem"
+    old.write_text("old")
+    import os
+
+    os.utime(old, (1, 1))
+    new = tmp_path / "app.2026-12-18.private-key.pem"
+    new.write_text("-----BEGIN-----\nkey\n-----END-----\n")
+    inv = {
+        **INVENTORY,
+        "secrets": {
+            "APP_KEY": {
+                "kind": "manual",
+                "provider": "github",
+                "tier": 0,
+                "download": "*.pem",
+            }
+        },
+    }
+    rotate.cmd_rotate(_args(provider=None, names=["APP_KEY"]), inv)
+    assert fakes["stored"] == [
+        ("prd", "APP_KEY", "-----BEGIN-----\nkey\n-----END-----\n")
+    ]
+    assert not new.exists() and old.exists()
+
+
+def test_take_download_gives_up_with_nothing(
+    rotate: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(rotate, "DOWNLOADS", tmp_path)
+    monkeypatch.setattr(rotate, "DOWNLOAD_TIMEOUT_SECONDS", 0.0)
+    assert rotate.take_download("*.pem") == ""
+
+
+def test_a_reauth_token_is_renewed_after_the_redeploy(
+    rotate: Any, fakes: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+    issued = iter(["2026-06-01", "2026-06-01", "2026-12-18"])
+    monkeypatch.setattr(rotate, "doppler_get", lambda p, c, n: next(issued))
+    monkeypatch.setattr(rotate.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        rotate.subprocess, "run", lambda cmd, **kw: order.append(" ".join(cmd))
+    )
+    monkeypatch.setattr(
+        rotate, "railway_redeploy", lambda config, services: order.append("redeploy")
+    )
+    inv = {
+        **INVENTORY,
+        "secrets": {
+            "SPOTIFY_SECRET": {
+                "kind": "manual",
+                "provider": "spotify",
+                "tier": 2,
+                "redeploy": ["api"],
+            },
+            "SPOTIFY_REFRESH": {
+                "kind": "manual",
+                "provider": "spotify",
+                "tier": 2,
+                "configs": [],
+                "reauth": {
+                    "url": "https://api.example.test/v1/spotify/authorize",
+                    "issued_at": "spotify/prd/ISSUED_AT",
+                },
+            },
+        },
+    }
+    rotate.cmd_rotate(_args(provider="spotify"), inv)
+    assert order == ["redeploy", "open https://api.example.test/v1/spotify/authorize"]
+    assert {e["name"] for e in fakes["recorded"]} == {
+        "SPOTIFY_SECRET",
+        "SPOTIFY_REFRESH",
+    }
+
+
+def test_a_reauth_that_never_comes_is_not_recorded(
+    rotate: Any, fakes: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rotate, "doppler_get", lambda p, c, n: "2026-06-01")
+    monkeypatch.setattr(rotate, "REAUTH_TIMEOUT_SECONDS", 0.0)
+    monkeypatch.setattr(rotate.subprocess, "run", lambda cmd, **kw: None)
+    inv = {
+        **INVENTORY,
+        "secrets": {
+            "TIDAL_REFRESH": {
+                "kind": "manual",
+                "provider": "tidal",
+                "tier": 2,
+                "configs": [],
+                "reauth": {
+                    "url": "https://x.test/a",
+                    "issued_at": "tidal/prd/ISSUED_AT",
+                },
+            },
+        },
+    }
+    rotate.cmd_rotate(_args(provider="tidal"), inv)
+    assert fakes["recorded"] == []
+
+
+def test_http_json_errors_name_the_host_not_the_path(
+    rotate: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(request: Any, timeout: float) -> Any:
+        raise urllib.error.HTTPError(request.full_url, 403, "no", {}, io.BytesIO(b"{}"))
+
+    monkeypatch.setattr(rotate.urllib.request, "urlopen", refuse)
+    with pytest.raises(minting.MintError) as err:
+        rotate.http_json(
+            "GET", "https://discord.com/api/webhooks/1/secret-token", {}, None
+        )
+    assert str(err.value) == "GET discord.com: 403"

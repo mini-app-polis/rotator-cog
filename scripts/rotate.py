@@ -69,6 +69,7 @@ import os
 import secrets as pysecrets
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -555,6 +556,173 @@ def cmd_rotate(args, inv) -> int:
     return status
 
 
+def store(project: str, cfg: str, n: str, e: Mapping, value: str, state: dict) -> None:
+    """Put a new value where the entry says it is held."""
+    if e["configs"]:
+        doppler_set(project, cfg, n, value)
+        state["digests"][n] = railway_mod.digest(value)
+    elif e.get("parameter"):
+        ssm_put(e["parameter"], value)
+    else:
+        held, _, held_config = str(e["doppler"]).partition("/")
+        doppler_set(held, held_config, n, value)
+
+
+def holds_value(e: Mapping) -> bool:
+    """Whether rotate.py writes the value itself (in the vault, Parameter
+    Store or another Doppler config), rather than a person or the API."""
+    return bool(e["configs"] or e.get("parameter") or e.get("doppler"))
+
+
+def mint_or_take(
+    args, inv, project: str, cfg: str, n: str, e: Mapping, files: Mapping, state: dict
+) -> bool:
+    """Get a manual secret's new value and store it; False when skipped.
+
+    A `mint` entry is minted with the provider's CLI or API; if that fails,
+    it falls back to the console steps. A `download` entry is picked up from
+    ~/Downloads. A `reauth` entry is renewed through the API after the
+    redeploy (see reauthorize). Anything else is pasted at a hidden prompt,
+    or, held nowhere rotate.py writes, confirmed done.
+    """
+    if e.get("mint") and e["kind"] == "manual":
+        minter = minting.for_entry(
+            e,
+            run,
+            doppler_api,
+            lambda: doppler_get(project, cfg, n),
+            lambda name: doppler_get(project, cfg, name),
+            http_json,
+        )
+        assert minter is not None
+        try:
+            new = minter.mint(dt.date.today())
+        except minting.MintError as exc:
+            print(f"   not minted: {exc}; mint it by hand instead")
+        else:
+            store(project, cfg, n, e, new.value, state)
+            state.update(stored=True, minter=minter, new_slug=new.slug)
+            del new
+            print("   minted and stored")
+            if args.compromised:
+                print("   REVOKE NOW: the old token, from the provider's list")
+                state["revoked"] = revoke_old(minter, state["new_slug"])
+            return True
+    if e.get("reauth"):
+        # Renewed through the API once it runs with the new client secret.
+        state["reauth"] = True
+        return True
+    # A provider-api secret is the worker's to rotate; by hand, it is minted
+    # in the provider's console like a manual one.
+    print(
+        f"   mint: {e.get('console') or e.get('steps') or 'see the provider console'}"
+    )
+    if holds_value(e):
+        if n in files:
+            value = Path(files[n]).expanduser().read_text()
+        elif e.get("download"):
+            value = take_download(str(e["download"]))
+        else:
+            value = getpass.getpass(f"   paste new {n} (hidden, blank to skip): ")
+        if not value.strip():
+            print("   skipped")
+            return False
+        store(project, cfg, n, e, value, state)
+        del value
+        state["stored"] = True
+    else:
+        state["stored"] = confirm("   done?")
+        if not state["stored"]:
+            return False
+    if args.compromised:
+        print(
+            f"   REVOKE NOW: {e.get('revoke', 'revoke the old value at the provider')}"
+        )
+        state["revoked"] = confirm("   old value revoked?")
+    return True
+
+
+#: Where a browser saves a file a provider hands over.
+DOWNLOADS = Path.home() / "Downloads"
+DOWNLOAD_TIMEOUT_SECONDS = 600.0
+
+
+def take_download(pattern: str, *, since: float | None = None) -> str:
+    """The contents of the next file matching ``pattern`` to land in
+    ~/Downloads, which is then deleted. Waits up to ten minutes; a blank
+    value (nothing stored) if none comes."""
+    since = time.time() - 5 if since is None else since
+    print(f"   waiting for a new {pattern} in {DOWNLOADS} ...")
+    deadline = time.monotonic() + DOWNLOAD_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        fresh = [
+            f
+            for f in DOWNLOADS.glob(pattern)
+            if f.is_file() and f.stat().st_mtime >= since
+        ]
+        if fresh:
+            path = max(fresh, key=lambda f: f.stat().st_mtime)
+            size = -1
+            while size != path.stat().st_size:  # still being written
+                size = path.stat().st_size
+                time.sleep(0.5)
+            value = path.read_text()
+            path.unlink()
+            print(f"   took {path.name} and deleted it")
+            return value
+        time.sleep(1)
+    print("   no file came")
+    return ""
+
+
+REAUTH_TIMEOUT_SECONDS = 600.0
+
+
+def reauthorize(e: Mapping) -> bool:
+    """Renew a token through the API's sign-in link: open it and wait until
+    the token's issue date changes in Doppler. True once it has."""
+    spec = e["reauth"]
+    held, held_config, name = str(spec["issued_at"]).split("/")
+    before = doppler_get(held, held_config, name).strip()
+    print(f"   opening {spec['url']}: approve the app as the owner")
+    subprocess.run(["open", spec["url"]], check=False)
+    deadline = time.monotonic() + REAUTH_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(3)
+        if doppler_get(held, held_config, name).strip() != before:
+            print("   renewed")
+            return True
+    print("   not renewed in time")
+    return False
+
+
+def http_json(method: str, url: str, headers: Mapping[str, str], body: Mapping | None):
+    """A JSON request for a minter; errors name the request, never a body."""
+    request = urllib.request.Request(
+        url,
+        method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+            **headers,
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        raise minting.MintError(
+            f"{method} {urllib.parse.urlsplit(url).netloc}: {exc.code}"
+        ) from None
+    except urllib.error.URLError as exc:
+        raise minting.MintError(
+            f"{method} {urllib.parse.urlsplit(url).netloc}: {exc.reason}"
+        ) from None
+    return json.loads(raw) if raw.strip() else None
+
+
 def rotate_config(
     args,
     inv,
@@ -619,7 +787,15 @@ def rotate_config(
     print(f"{mode} rotation, Doppler {project}/{cfg}:")
     redeploy: set[str] = set()
     for n, e in sorted(chosen.items(), key=lambda kv: (kv[1]["tier"], kv[0])):
-        how = ", minted here" if e.get("mint") else ""
+        how = (
+            ", minted here"
+            if e.get("mint")
+            else ", renewed through the API"
+            if e.get("reauth")
+            else ", taken from ~/Downloads"
+            if e.get("download")
+            else ""
+        )
         print(f"  t{e['tier']} {n} ({e['kind']}{how})")
         redeploy |= set(e["redeploy"])
     if redeploy:
@@ -683,58 +859,9 @@ def rotate_config(
                         "Inactive",
                     )
                     print(f"   old key {old} deactivated")
-        elif kind == "manual" and e.get("mint"):
-            minter = minting.for_entry(
-                e, run, doppler_api, lambda n=n: doppler_get(project, cfg, n)
-            )
-            assert minter is not None
-            try:
-                new = minter.mint(dt.date.today())
-            except minting.MintError as exc:
-                print(f"   not minted: {exc}")
-                continue
-            if e["configs"]:
-                doppler_set(project, cfg, n, new.value)
-                state["digests"][n] = railway_mod.digest(new.value)
-            elif e.get("parameter"):
-                ssm_put(e["parameter"], new.value)
-            else:
-                held, _, held_config = str(e["doppler"]).partition("/")
-                doppler_set(held, held_config, n, new.value)
-            state.update(stored=True, minter=minter, new_slug=new.slug)
-            del new
-            print("   minted and stored")
-            if args.compromised:
-                print("   REVOKE NOW: the old token, from the provider's list")
-                state["revoked"] = revoke_old(minter, state["new_slug"])
         elif kind in ("manual", "provider-api"):
-            # A provider-api secret is the worker's to rotate; by hand, it is
-            # minted in the provider's console like a manual one.
-            print(
-                f"   mint: {e.get('steps') or e.get('console', 'see the provider console')}"
-            )
-            if e["configs"]:
-                value = (
-                    Path(files[n]).expanduser().read_text()
-                    if n in files
-                    else getpass.getpass(f"   paste new {n} (hidden, blank to skip): ")
-                )
-                if not value.strip():
-                    print("   skipped")
-                    continue
-                doppler_set(project, cfg, n, value)
-                state["digests"][n] = railway_mod.digest(value)
-                del value
-                state["stored"] = True
-            else:
-                state["stored"] = confirm("   done?")
-                if not state["stored"]:
-                    continue
-            if args.compromised:
-                print(
-                    f"   REVOKE NOW: {e.get('revoke', 'revoke the old value at the provider')}"
-                )
-                state["revoked"] = confirm("   old value revoked?")
+            if not mint_or_take(args, inv, project, cfg, n, e, files, state):
+                continue
         state["minted"] = events.now()
         done[n] = state
 
@@ -768,6 +895,16 @@ def rotate_config(
             input("press Enter once they are redeployed ")
         else:
             print("   redeployed")
+
+    # 2b. renew through the API --------------------------------------------------
+    # A token the API signs in for (Spotify, TIDAL) is renewed once the API
+    # runs with the client secret rotated above.
+    for n in [n for n, st in done.items() if st.get("reauth")]:
+        print(f"\n== {n}")
+        if reauthorize(chosen[n]):
+            done[n].update(stored=True, minted=events.now())
+        else:
+            del done[n]
 
     # 3. verify ---------------------------------------------------------------
     for n, state in done.items():
@@ -894,89 +1031,326 @@ def _with_password(url: str, password: str, host_from: str | None = None) -> str
     return parts._replace(netloc=f"{parts.username}:{password}@{host}").geturl()
 
 
-def cmd_pg_roles(args, inv) -> int:
-    """Rotate the passwords of the roles behind a Postgres entry's database URLs.
+def railway_gql(document: str, variables: Mapping) -> dict:
+    """Railway's GraphQL API through `railway api`, with the owner's login.
+    Its answer can hold values, so it is never printed."""
+    out = run(
+        [*minting.RAILWAY, document, "--variables", json.dumps(variables), "--compact"]
+    )
+    try:
+        data = json.loads(out)["data"]
+    except (ValueError, KeyError, TypeError):
+        raise SystemExit("failed: railway api gave no data") from None
+    if not isinstance(data, dict):
+        raise SystemExit("failed: railway api gave no data")
+    return data
 
-    Railway's Regenerate changes only the postgres superuser. Each URL in the
-    entry's `also` list connects as its own role (its username); this sets a
-    new password on that role and writes the URL back with it. The superuser
-    connection is pasted at a hidden prompt (the service's DATABASE_PUBLIC_URL).
-    """
-    project, cfg = inv["doppler_project"], args.config
-    e = entry(inv, args.name, cfg)
-    urls = e.get("also", [])
-    if not urls:
-        sys.exit(f"{args.name} lists no database URLs under also:")
-    admin = getpass.getpass(
-        "paste the superuser DATABASE_PUBLIC_URL (hidden): "
-    ).strip()
-    run(["psql", admin, "-qAtc", "select 1"])
-    mode = "compromised" if args.compromised else "routine"
-    by = actor()
-    record = []
-    # The URL variables are the entry's `also` names, not entries of their
-    # own, so one event records the entry, unless a variable is an entry.
-    own: list[tuple[str, bool]] = []
-    for var in urls:
-        current = run(
-            [
-                "doppler",
-                "secrets",
-                "get",
-                var,
-                "--project",
-                project,
-                "--config",
-                cfg,
-                "--plain",
-            ]
-        ).strip()
-        role = urllib.parse.urlsplit(current).username
-        if not role or role == "postgres":
-            print(f"{var}: connects as {role!r}, not a dedicated role; skipped")
-            continue
-        password = pysecrets.token_hex(24)
-        minted = events.now()
-        run(
-            ["psql", admin, "-v", "ON_ERROR_STOP=1", "-q"],
-            stdin=f"ALTER ROLE \"{role}\" PASSWORD '{password}';\n",
-        )
-        doppler_set(project, cfg, var, _with_password(current, password))
-        # The URL's own host is private (*.railway.internal); check over the admin's public host.
+
+def railway_ids(project_id: str, environment: str) -> tuple[str, dict[str, str]]:
+    """The environment's id and every service's id by name."""
+    data = railway_gql(
+        "query($id: String!) { project(id: $id) { "
+        "environments { edges { node { id name } } } "
+        "services { edges { node { id name } } } } }",
+        {"id": project_id},
+    )["project"]
+    envs = [
+        e["node"]["id"]
+        for e in data["environments"]["edges"]
+        if e["node"]["name"] == environment
+    ]
+    if len(envs) != 1:
+        sys.exit(f"no single Railway environment {environment}")
+    return envs[0], {
+        e["node"]["name"]: e["node"]["id"] for e in data["services"]["edges"]
+    }
+
+
+PSQL_WAIT_SECONDS = 180.0
+
+
+def wait_for_psql(url: str) -> bool:
+    """Whether ``url`` takes a connection within a few minutes: a new proxy
+    or a regenerated password can take a moment to apply."""
+    deadline = time.monotonic() + PSQL_WAIT_SECONDS
+    while True:
         ok = (
             subprocess.run(
-                [
-                    "psql",
-                    _with_password(current, password, host_from=admin),
-                    "-qAtc",
-                    "select 1",
-                ],
+                ["psql", url, "-qAtc", "select 1"],
                 capture_output=True,
                 text=True,
                 check=False,
             ).returncode
             == 0
         )
-        del password
-        print(f"{var}: role {role} rotated, {'verified' if ok else 'VERIFY FAILED'}")
-        var_kind = inv["secrets"].get(var, {}).get("kind")
-        if var_kind in events.KINDS:
-            record.append(
-                events.event(
-                    name=var,
-                    config=cfg,
-                    kind=var_kind,
-                    mode=mode,
-                    actor=by,
-                    minted=minted,
-                    # ALTER ROLE ends the old password there and then.
-                    retired=events.now(),
-                    verified=ok,
+        if ok or time.monotonic() >= deadline:
+            return ok
+        time.sleep(5)
+
+
+def rotate_role(admin: str, current: str, password: str) -> str:
+    """Set ``password`` on the role ``current`` connects as; the URL with it."""
+    role = urllib.parse.urlsplit(current).username
+    run(
+        ["psql", admin, "-v", "ON_ERROR_STOP=1", "-q"],
+        stdin=f"ALTER ROLE \"{role}\" PASSWORD '{password}';\n",
+    )
+    return _with_password(current, password)
+
+
+def wait_for_sync(
+    project_id: str, env_id: str, service_id: str, synced: Mapping[str, str]
+) -> None:
+    """Wait until the service shows every URL Doppler synced to it (``synced``
+    maps each name to its new value, compared in memory only), so a
+    redeploy picks the new ones up. A service that reads none of them, or
+    that has not caught up in two minutes, is redeployed anyway."""
+    deadline = time.monotonic() + SYNC_TIMEOUT_SECONDS
+    while synced:
+        values = railway_gql(
+            "query($p: String!, $e: String!, $s: String!) { variables("
+            "projectId: $p, environmentId: $e, serviceId: $s) }",
+            {"p": project_id, "e": env_id, "s": service_id},
+        )["variables"]
+        stale = [n for n, want in synced.items() if n in values and values[n] != want]
+        del values
+        if not stale or time.monotonic() >= deadline:
+            return
+        time.sleep(5)
+
+
+def cmd_pg_roles(args, inv) -> int:
+    """Rotate a Railway Postgres database's passwords in one run.
+
+    With the entry's `railway_database` (project_id, environment, service),
+    everything goes through `railway api` with the owner's login: a TCP proxy
+    is opened if the database has none, Railway regenerates the postgres
+    superuser (as its dashboard's Regenerate does, redeploying what references
+    it), then each role behind the entry's URLs gets a new password: the URLs
+    in Doppler (`also`) and those held on a Railway service
+    (`railway_also`: service and name). The proxy this run opened is removed,
+    and the entry's services on Railway are redeployed.
+
+    Without `railway_database`, the superuser is regenerated by hand and its
+    DATABASE_PUBLIC_URL pasted at a hidden prompt; only the Doppler URLs'
+    roles are rotated.
+    """
+    project, cfg = inv["doppler_project"], args.config
+    e = entry(inv, args.name, cfg)
+    urls = e.get("also", [])
+    held_on_railway = e.get("railway_also", [])
+    if not urls and not held_on_railway:
+        sys.exit(f"{args.name} lists no database URLs under also:")
+    db = e.get("railway_database")
+    mode = "compromised" if args.compromised else "routine"
+    by = actor()
+    record: list[dict] = []
+    oks: list[bool] = []
+    first_minted = events.now()
+    proxy_made: str | None = None
+    # The URLs written to Doppler, held only in memory, to wait for its sync
+    # to Railway.
+    synced: dict[str, str] = {}
+    env_id = ""
+    ids: dict[str, str] = {}
+
+    if db and db["environment"] != RAILWAY_ENVIRONMENTS[cfg]:
+        sys.exit(
+            f"{args.name}'s database is in Railway {db['environment']}, "
+            f"not {RAILWAY_ENVIRONMENTS[cfg]} ({cfg})"
+        )
+    if db:
+        env_id, ids = railway_ids(db["project_id"], db["environment"])
+        wanted = [db["service"], *(h["service"] for h in held_on_railway)]
+        missing = [s for s in wanted if s not in ids]
+        if missing:
+            sys.exit(f"not in Railway {db['environment']}: {', '.join(missing)}")
+        db_id = ids[db["service"]]
+        print(f"{mode} rotation of {args.name} ({db['service']}, {db['environment']}):")
+        print("  the postgres superuser (Railway regenerates it)")
+        for var in urls:
+            print(f"  the role behind {var} (Doppler {cfg})")
+        for h in held_on_railway:
+            print(f"  the role behind {h['name']} on {h['service']}")
+        if not confirm("go?"):
+            return 1
+        proxies = [
+            px
+            for px in railway_gql(
+                "query($e: String!, $s: String!) { tcpProxies(environmentId: $e, "
+                "serviceId: $s) { id domain proxyPort deletedAt } }",
+                {"e": env_id, "s": db_id},
+            )["tcpProxies"]
+            if not px.get("deletedAt")
+        ]
+        if proxies:
+            proxy = proxies[0]
+        else:
+            proxy = railway_gql(
+                "mutation($i: TCPProxyCreateInput!) { tcpProxyCreate(input: $i) "
+                "{ id domain proxyPort } }",
+                {
+                    "i": {
+                        "environmentId": env_id,
+                        "serviceId": db_id,
+                        "applicationPort": 5432,
+                    }
+                },
+            )["tcpProxyCreate"]
+            proxy_made = str(proxy["id"])
+            print("   opened a TCP proxy for this run")
+    try:
+        if db:
+            reset = railway_gql(
+                "mutation($i: DatabasePasswordResetInput!) "
+                "{ databasePasswordReset(input: $i) { rotationInProgress } }",
+                {
+                    "i": {
+                        "serviceId": db_id,
+                        "environmentId": env_id,
+                        "databaseType": "postgres",
+                    }
+                },
+            )["databasePasswordReset"]
+            if reset.get("rotationInProgress"):
+                sys.exit(
+                    "Railway is still rotating the password across the cluster; "
+                    "run this again once it is done"
+                )
+            first_minted = events.now()
+            values = railway_gql(
+                "query($p: String!, $e: String!, $s: String!) { variables("
+                "projectId: $p, environmentId: $e, serviceId: $s) }",
+                {"p": db["project_id"], "e": env_id, "s": db_id},
+            )["variables"]
+            admin = (
+                f"postgresql://{urllib.parse.quote(values['PGUSER'], safe='')}:"
+                f"{urllib.parse.quote(values['PGPASSWORD'], safe='')}@"
+                f"{proxy['domain']}:{proxy['proxyPort']}/{values['PGDATABASE']}"
+            )
+            del values
+            ok = wait_for_psql(admin)
+            print(f"superuser: regenerated, {'verified' if ok else 'VERIFY FAILED'}")
+            oks.append(ok)
+            if not ok:
+                sys.exit(
+                    "the new superuser password does not connect; the roles were left alone"
+                )
+        else:
+            admin = getpass.getpass(
+                "paste the superuser DATABASE_PUBLIC_URL (hidden): "
+            ).strip()
+            run(["psql", admin, "-qAtc", "select 1"])
+
+        # The URL variables are the entry's `also` names, not entries of their
+        # own, so one event records the entry, unless a variable is an entry.
+        for var in urls:
+            current = doppler_get(project, cfg, var).strip()
+            role = urllib.parse.urlsplit(current).username
+            if not role or role == "postgres":
+                print(f"{var}: connects as {role!r}, not a dedicated role; skipped")
+                continue
+            minted = events.now()
+            new_url = rotate_role(admin, current, pysecrets.token_hex(24))
+            doppler_set(project, cfg, var, new_url)
+            synced[var] = new_url
+            # The URL's own host is private (*.railway.internal); check over
+            # the admin's public host.
+            ok = wait_for_psql(
+                _with_password(
+                    new_url,
+                    urllib.parse.urlsplit(new_url).password or "",
+                    host_from=admin,
                 )
             )
-        else:
-            own.append((minted, ok))
-    if own:
+            del new_url
+            print(
+                f"{var}: role {role} rotated, {'verified' if ok else 'VERIFY FAILED'}"
+            )
+            var_kind = inv["secrets"].get(var, {}).get("kind")
+            if var_kind in events.KINDS:
+                record.append(
+                    events.event(
+                        name=var,
+                        config=cfg,
+                        kind=var_kind,
+                        mode=mode,
+                        actor=by,
+                        minted=minted,
+                        # ALTER ROLE ends the old password there and then.
+                        retired=events.now(),
+                        verified=ok,
+                    )
+                )
+            else:
+                oks.append(ok)
+
+        for h in held_on_railway:
+            sid = ids[h["service"]]
+            current = railway_gql(
+                "query($p: String!, $e: String!, $s: String!) { variables("
+                "projectId: $p, environmentId: $e, serviceId: $s) }",
+                {"p": db["project_id"], "e": env_id, "s": sid},
+            )["variables"].get(h["name"], "")
+            role = urllib.parse.urlsplit(current).username
+            if not role or role == "postgres":
+                print(
+                    f"{h['name']}: connects as {role!r}, not a dedicated role; skipped"
+                )
+                continue
+            new_url = rotate_role(admin, current, pysecrets.token_hex(24))
+            railway_gql(
+                "mutation($i: VariableUpsertInput!) { variableUpsert(input: $i) }",
+                {
+                    "i": {
+                        "projectId": db["project_id"],
+                        "environmentId": env_id,
+                        "serviceId": sid,
+                        "name": h["name"],
+                        "value": new_url,
+                        "skipDeploys": True,
+                    }
+                },
+            )
+            ok = wait_for_psql(
+                _with_password(
+                    new_url,
+                    urllib.parse.urlsplit(new_url).password or "",
+                    host_from=admin,
+                )
+            )
+            del new_url
+            print(
+                f"{h['name']} on {h['service']}: role {role} rotated, "
+                f"{'verified' if ok else 'VERIFY FAILED'}"
+            )
+            oks.append(ok)
+        del admin
+    finally:
+        if proxy_made:
+            railway_gql(
+                "mutation($id: String!) { tcpProxyDelete(id: $id) }", {"id": proxy_made}
+            )
+            print("   removed the TCP proxy")
+
+    if db:
+        on_railway = [s for s in e["redeploy"] if s in ids]
+        for s in on_railway:
+            wait_for_sync(db["project_id"], env_id, ids[s], synced)
+            railway_gql(
+                "mutation($e: String!, $s: String!) { serviceInstanceRedeploy("
+                "environmentId: $e, serviceId: $s) }",
+                {"e": env_id, "s": ids[s]},
+            )
+            print(f"   redeploying {s}")
+        rest = [s for s in e["redeploy"] if s not in ids]
+        if rest:
+            print(
+                f"   not on Railway, they read the new value on their next run: {', '.join(rest)}"
+            )
+    else:
+        print(f"Redeploy: {', '.join(e['redeploy'])}")
+    if oks:
         record.append(
             events.event(
                 name=args.name,
@@ -984,12 +1358,11 @@ def cmd_pg_roles(args, inv) -> int:
                 kind=e["kind"],
                 mode=mode,
                 actor=by,
-                minted=own[0][0],
+                minted=first_minted,
                 retired=events.now(),
-                verified=all(ok for _, ok in own),
+                verified=all(oks),
             )
         )
-    print(f"Redeploy: {', '.join(e['redeploy'])}")
     return 0 if write_events(args, record) else 1
 
 

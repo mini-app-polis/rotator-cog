@@ -54,8 +54,12 @@ Each run:
    `aws iam create-access-key`. A manual secret whose entry has `mint` is
    minted with the provider's CLI or API under your own login (Doppler's
    tokens, with `doppler`), and one held outside Doppler is put in its
-   Parameter Store `parameter`. A console-issued value
-   is pasted at a hidden prompt.
+   Parameter Store `parameter` or its `doppler` project/config. If minting
+   fails, the console steps take over. A console-issued value
+   is pasted at a hidden prompt, or, for a `download` entry, picked up from
+   ~/Downloads and the file deleted. A `reauth` token (Spotify, TIDAL) is
+   renewed after the redeploy: rotate.py opens the API's sign-in link and
+   waits for the token's new issue date in Doppler.
 2. **Redeploy.** The script lists the Railway services that read the
    secret at boot and waits until they have been redeployed. Lambda
    workers re-read Parameter Store on every invocation and need nothing.
@@ -218,7 +222,7 @@ Work tier by tier. Rotate each tier with
    invalidated them, so the IaC applies and db-drill stay broken until
    this is done.
 1. **Identity, data, infrastructure.** This covers the Clerk secret key,
-   both Postgres passwords (use Railway's Regenerate, never a hand edit),
+   both Postgres passwords (`rotate.py pg-roles`, which has Railway regenerate the superuser; never a hand edit),
    the four AWS keys, the Google service-account keys, Brevo, and every
    machine key.
 2. **Money and third parties.** This covers the model API keys, Asana,
