@@ -466,6 +466,11 @@ def provider_task_for(
         f"First: check whether {due.name} now lets rotator-cog rotate these "
         "itself, or"
         + ("" if minted else " offers a CLI or API to mint them, or")
+        + (
+            ""
+            if all(inventory["secrets"][n].get("verify") for n in names)
+            else " offers a way to check a new value, or"
+        )
         + " has changed what rotating them needs (docs/provider-assessment.md "
         "records what was checked). If it has, change the inventory and that "
         "document first.",

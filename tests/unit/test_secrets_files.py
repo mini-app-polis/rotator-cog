@@ -79,3 +79,12 @@ def test_every_mint_is_a_manual_secret_with_a_valid_spec() -> None:
         assert minting.for_entry(entry, never, never) is not None, name
         if entry.get("configs") == []:
             assert entry.get("parameter"), f"{name}: held outside Doppler, no parameter"
+
+
+def test_every_minted_secret_held_in_doppler_has_a_check() -> None:
+    missing = [
+        name
+        for name, entry in _inventory()["secrets"].items()
+        if entry.get("mint") and entry.get("configs") != [] and not entry.get("verify")
+    ]
+    assert missing == [], f"minted secrets in Doppler without a verify: {missing}"

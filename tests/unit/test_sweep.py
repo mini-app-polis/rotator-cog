@@ -854,6 +854,7 @@ def test_the_task_asks_first_whether_the_provider_now_allows_better() -> None:
     body = sweep.provider_task_for(due, GROUPED).draft.body or ""
     first = body.index("First: check whether clerk now lets rotator-cog")
     assert "offers a CLI or API to mint them" in body
+    assert "offers a way to check a new value" in body
     assert first < body.index("Then run from a rotator-cog checkout")
 
 
@@ -873,6 +874,7 @@ def test_a_provider_minted_by_rotate_py_is_not_sent_to_its_console() -> None:
                     }
                 },
                 "steps": "rotate.py creates it with the Doppler CLI",
+                "verify": "true",
             }
         },
     }
@@ -883,6 +885,7 @@ def test_a_provider_minted_by_rotate_py_is_not_sent_to_its_console() -> None:
     assert (
         "First: check whether doppler now lets rotator-cog rotate these itself" in body
     )
+    assert "a way to check a new value" not in body
 
 
 def test_sweeps_ask_for_one_task_per_due_secret_with_a_stable_key(

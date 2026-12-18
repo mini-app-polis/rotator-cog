@@ -11,9 +11,14 @@ Each secret is rotated the best way its provider allows:
    is opened and the old value is revoked from the provider's list.
 3. **In the provider's console**, only when the provider has neither.
 
+Whichever way it is rotated, a secret is checked after it is stored, before
+the old value is revoked, whenever its provider offers a way to check a value
+(the entry's `verify`, a command run under `doppler run`). Only a secret whose
+provider offers no check is recorded unchecked.
+
 Providers change. When a manual secret comes due, its rotation task first
-asks whether its provider now allows a better way; if it does, the entry
-and this document change before the rotation.
+asks whether its provider now allows a better way, or a way to check it; if
+it does, the entry and this document change before the rotation.
 
 Every `kind: manual` entry in `secrets/inventory.yaml` is minted by a person
 in a provider's console. The rotator could take one over only by holding an
