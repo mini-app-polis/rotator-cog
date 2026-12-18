@@ -473,3 +473,69 @@ def test_choose_puts_this_secrets_tokens_first_and_marks_them(
     out = capsys.readouterr().out
     assert "1. github-iac-2025-12" in out and "named like this secret's" in out
     assert "2. api-redeploy-2026-10  created ?\n" in out
+
+
+OLD_HOOK = "https://discord.com/api/webhooks/111/old-token"
+
+
+class FakeDiscord:
+    def __init__(self, create: Any = None) -> None:
+        self.calls: list[tuple[str, str, dict, Any]] = []
+        self.create = (
+            create if create is not None else {"id": "222", "token": "new-token"}
+        )
+
+    def __call__(self, method: str, url: str, headers: dict, body: Any) -> Any:
+        self.calls.append((method, url, dict(headers), body))
+        if method == "GET":
+            return {"id": "111", "channel_id": "c-9", "name": "errors"}
+        if method == "POST":
+            return self.create
+        return None
+
+
+def _discord(http: FakeDiscord) -> minting.DiscordWebhook:
+    return minting.DiscordWebhook(
+        {"bot_token": "DISCORD_BOT_TOKEN"},
+        http,
+        lambda: OLD_HOOK + "\n",
+        lambda name: {"DISCORD_BOT_TOKEN": "bot-secret"}[name],
+    )
+
+
+def test_a_webhook_is_made_by_the_bot_in_the_old_ones_channel_with_its_name() -> None:
+    http = FakeDiscord()
+    new = _discord(http).mint(TODAY)
+    assert new.value == "https://discord.com/api/webhooks/222/new-token"
+    assert new.slug == "222"
+    method, url, headers, body = http.calls[-1]
+    assert (method, url) == (
+        "POST",
+        "https://discord.com/api/v10/channels/c-9/webhooks",
+    )
+    assert headers == {"Authorization": "Bot bot-secret"} and body == {"name": "errors"}
+
+
+def test_the_old_webhook_is_offered_and_deleted_with_its_own_url() -> None:
+    http = FakeDiscord()
+    minter = _discord(http)
+    minter.mint(TODAY)
+    assert minter.others("222") == [minting.Token("111", "errors", "")]
+    minter.revoke("111")
+    assert http.calls[-1] == ("DELETE", OLD_HOOK, {}, None)
+
+
+def test_only_the_replaced_webhook_can_be_deleted() -> None:
+    minter = _discord(FakeDiscord())
+    with pytest.raises(minting.MintError, match="only the webhook"):
+        minter.revoke("999")
+
+
+def test_a_refused_webhook_is_a_mint_error() -> None:
+    with pytest.raises(minting.MintError, match="no webhook"):
+        _discord(FakeDiscord(create={"message": "Missing Permissions"})).mint(TODAY)
+
+
+def test_a_webhook_needs_its_bot_token_named() -> None:
+    with pytest.raises(minting.MintError, match="bot_token"):
+        minting.for_entry({"mint": {"discord-webhook": {}}}, FakeCli(), FakeApi())
