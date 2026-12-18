@@ -1,3 +1,16 @@
+# [1.42.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.41.0...v1.42.0) (2026-12-18)
+
+
+### Bug Fixes
+
+* **rotate:** match the Google key id exactly in its check ([8adfba8](https://github.com/mini-app-polis/rotator-cog/commit/8adfba8d55577605e6c350a8cc4eb8b339e3484f))
+
+
+### Features
+
+* **rotate:** add a check for every secret whose provider offers one, and verify --dry-run ([bf2178a](https://github.com/mini-app-polis/rotator-cog/commit/bf2178ae6390aca83181fdee3e1dcb9e5e3ba489))
+* **rotate:** mint Railway project tokens with railway api and Google keys with gcloud ([9188a72](https://github.com/mini-app-polis/rotator-cog/commit/9188a72910b510ebb4adcf57f3f8bcff47e458b2))
+
 # [1.41.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.40.1...v1.41.0) (2026-12-18)
 
 
