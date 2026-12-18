@@ -27,13 +27,16 @@ sees it. Then a sweep:
    key is still live is not rotated again: a second handover would cut its
    callers off. A latest rotation that failed is reported, not retried: it
    needs a person.
-3. **Asks for a task per provider with a manual secret due.** A secret
-   minted in a provider's console cannot be rotated here, so when one is due
+3. **Asks for a task per provider with a manual secret due.** A manual
+   secret needs a person (to mint it in a provider's console, or to run
+   rotate.py, which mints it with the provider's CLI or API under their own
+   login), so it cannot be rotated here. When one is due
    (never rotated, past its cadence, or its last check failed) the sweep asks
    the task manager for one task for its provider, covering all of the
    provider's manual secrets in both configs, so a person signs in to the
-   console once: the one ``rotate.py rotate --provider`` command, the steps
-   and the revoke of each, never a value. Rotating a secret early is fine.
+   console once: a check of whether the provider now allows something
+   better, the one ``rotate.py rotate --provider`` command, the steps and the
+   revoke of each, never a value. Rotating a secret early is fine.
    The task's key names the provider and the rotation it follows, whichever
    config's sweep asks, so a daily sweep of either asks for the same task
    until the provider's secrets are rotated. A secret held outside Doppler
@@ -448,19 +451,40 @@ def provider_task_for(
     in one rotate.py run: how, never a value."""
     command = f"{ROTATE} --provider {due.name} --reason scheduled"
     secrets = ", ".join(f"{n} in {c}" for n, c in due.members)
+    names = list(dict.fromkeys(n for n, _ in due.members))
+    minted = all(inventory["secrets"][n].get("mint") for n in names)
+    how = (
+        f"rotate.py mints them with {due.name}'s CLI or API under your own "
+        "login, so no console is needed"
+        if minted
+        else f"they are minted in {due.name}'s console"
+    )
     lines = [
-        f"{due.why} They are minted in {due.name}'s console, so rotator-cog "
-        "cannot rotate them itself; they rotate together so you sign in once.",
+        f"{due.why} rotator-cog cannot rotate them itself: {how}. They rotate "
+        "together in one run.",
         "",
-        f"Run from a rotator-cog checkout: `{command}`",
+        f"First: check whether {due.name} now lets rotator-cog rotate these "
+        "itself, or"
+        + ("" if minted else " offers a CLI or API to mint them, or")
+        + (
+            ""
+            if all(inventory["secrets"][n].get("verify") for n in names)
+            else " offers a way to check a new value, or"
+        )
+        + " has changed what rotating them needs (docs/provider-assessment.md "
+        "records what was checked). If it has, change the inventory and that "
+        "document first.",
+        "",
+        f"Then run from a rotator-cog checkout: `{command}`",
         "It rotates every manual secret of the provider in both configs: it "
-        "prints the steps, takes each new value at a hidden prompt, writes it "
-        "where the inventory says, and records the rotations. A value that "
+        "mints each one the inventory says it can, takes the rest at a hidden "
+        "prompt, writes them where the inventory says, revokes or asks you to "
+        "revoke the old values, and records the rotations. A value that "
         "arrives as a file goes in with `--value-file NAME=PATH`.",
         "",
         f"Secrets: {secrets}",
     ]
-    for name in dict.fromkeys(n for n, _ in due.members):
+    for name in names:
         entry = inventory["secrets"][name]
         lines += [
             "",
@@ -652,7 +676,7 @@ def incident_task_for(
         why,
         "",
         f"Run from a rotator-cog checkout: `{command}`",
-        "It prints the steps, takes the new value at a hidden prompt, writes "
+        "It mints the new value or takes it at a hidden prompt, writes "
         "it where the inventory says, and records the rotation.",
         "",
         f"Steps: {entry.get('steps', 'see the provider console')}",

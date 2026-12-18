@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 import rotator_cog
-from rotator_cog import entries
+from rotator_cog import entries, minting
 
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "secrets" / "inventory.yaml"
@@ -66,3 +66,25 @@ def test_a_per_config_redeploy_names_only_configs_the_entry_is_held_in() -> None
                 f"{name}: redeploy names {sorted(redeploy)}"
             )
             assert all(isinstance(v, list) for v in redeploy.values()), name
+
+
+def test_every_mint_is_a_manual_secret_with_a_valid_spec() -> None:
+    def never(*args: object) -> str:
+        raise AssertionError("a spec check calls nothing")
+
+    for name, entry in _inventory()["secrets"].items():
+        if not entry.get("mint"):
+            continue
+        assert entry["kind"] == "manual", f"{name}: only a manual secret is minted"
+        assert minting.for_entry(entry, never, never) is not None, name
+        if entry.get("configs") == []:
+            assert entry.get("parameter"), f"{name}: held outside Doppler, no parameter"
+
+
+def test_every_minted_secret_held_in_doppler_has_a_check() -> None:
+    missing = [
+        name
+        for name, entry in _inventory()["secrets"].items()
+        if entry.get("mint") and entry.get("configs") != [] and not entry.get("verify")
+    ]
+    assert missing == [], f"minted secrets in Doppler without a verify: {missing}"

@@ -1,5 +1,25 @@
 # Which manual secrets the rotator could rotate
 
+## Order of preference
+
+Each secret is rotated the best way its provider allows:
+
+1. **Automatically**, by the rotator's worker, when the test below passes or
+   the owner decides to automate anyway.
+2. **By rotate.py with the provider's CLI or API**, under the owner's own
+   login (`mint` on a manual entry). A person still runs it, but no console
+   is opened and the old value is revoked from the provider's list.
+3. **In the provider's console**, only when the provider has neither.
+
+Whichever way it is rotated, a secret is checked after it is stored, before
+the old value is revoked, whenever its provider offers a way to check a value
+(the entry's `verify`, a command run under `doppler run`). Only a secret whose
+provider offers no check is recorded unchecked.
+
+Providers change. When a manual secret comes due, its rotation task first
+asks whether its provider now allows a better way, or a way to check it; if
+it does, the entry and this document change before the rotation.
+
 Every `kind: manual` entry in `secrets/inventory.yaml` is minted by a person
 in a provider's console. The rotator could take one over only by holding an
 admin credential at that provider, so the question per provider is whether
@@ -21,7 +41,8 @@ automate a provider that fails the test, recorded with the reason below.
 |---|---|---|---|---|
 | Cloudflare API tokens | `CLOUDFLARE_API_TOKEN` (tier 0) | API Tokens: Edit, to roll a token (`PUT /user/tokens/{id}/value`) | change the account within the token's permissions (DNS, Pages, WAF) | **Manual.** A credential that can roll tokens can mint a token with any of the account's permissions, more than the infra token holds. |
 | Cloudflare Turnstile | `TURNSTILE_SECRET_KEY` (tier 2) | Turnstile Sites: Edit, for `rotate_secret` on the widget | pass Turnstile checks on the contact form | **Automated (`kind: provider-api`), by the owner's decision of 2026-10-26.** It fails the test: Edit on Turnstile can also change or delete the widget, which is more than passing its checks. It was automated anyway because the rotator's priority is that rotation and invalidation are a defined, tracked process, a breach is answered by invalidating and rotating everything, and the blast radius stays inside Turnstile. The rotator's token, `ROTATOR_CLOUDFLARE_TURNSTILE_TOKEN`, holds that one permission and is itself a manual secret. |
-| Doppler service tokens | `DOPPLER_SPOTIFY_WRITE_TOKEN`, `DOPPLER_TIDAL_WRITE_TOKEN`, `ROTATOR_DOPPLER_TOKEN_PRD`, `ROTATOR_DOPPLER_TOKEN_DEV` (tier 0) | a workplace or project role that creates tokens, above a single config's read/write | read and write one Doppler config | **Manual.** Creating tokens needs more than any one config. The rotator's own tokens are break-glass by design and are never rotated by the rotator. |
+| Doppler service tokens | `DOPPLER_SPOTIFY_WRITE_TOKEN`, `DOPPLER_TIDAL_WRITE_TOKEN`, `DOPPLER_TOKEN_PAGES`, `ROTATOR_DOPPLER_TOKEN_PRD`, `ROTATOR_DOPPLER_TOKEN_DEV` (tier 0) | a workplace or project role that creates tokens, above a single config's read/write | read and write one Doppler config | **Manual, minted by rotate.py with the Doppler CLI** (`doppler configs tokens create` and `revoke`), checked 2026-12-18. Creating tokens needs more than any one config. The rotator's own tokens are break-glass by design and are never rotated by the rotator. Doppler rotates other providers' secrets, not its own tokens. |
+| Doppler service account token | `DOPPLER_TOKEN_TERRAFORM` (tier 0) | a workplace role that manages service accounts | manage every Doppler project, config, secret and sync | **Manual, minted by rotate.py through Doppler's API** (the CLI has no command for service account tokens), checked 2026-12-18. Anything that could mint it holds as much as it does. |
 | GitHub fine-grained PATs | `GITHUB_DASHBOARD_TOKEN`, `GITHUB_ACTIONS_TOKEN` (tier 0) | none: GitHub has no API that creates a fine-grained personal access token | per the token's scope | **Manual.** Only a person can mint one. |
 | GitHub App private key | `PROMOTE_APP_PRIVATE_KEY` (tier 0) | none: an App's private keys are generated in its settings in the web UI | act as the promote App on every repository it is installed on | **Manual.** Its first rotation goes through the sweep's manual-secret tasks and `rotate.py confirm` (a later change). |
 | Railway tokens | `RAILWAY_TOKEN`, `DB_DRILL_RAILWAY_TOKEN`, `ROTATOR_RAILWAY_TOKEN_PRD`, `ROTATOR_RAILWAY_TOKEN_DEV` (tier 0) | an account or workspace token, to create project tokens | drive one environment of the project | **Manual.** The credential that mints project tokens reaches every environment. |

@@ -844,6 +844,48 @@ def test_the_task_rotates_every_secret_of_the_provider_in_one_command() -> None:
         assert text in body
     assert "Clerk > delete the old key" in body
     assert "CLERK_MACHINE_API_KEY" not in body
+    assert "they are minted in clerk's console" in body
+
+
+def test_the_task_asks_first_whether_the_provider_now_allows_better() -> None:
+    (due,) = [
+        d for d in sweep.provider_due(GROUPED, {}, "prd", now=NOW) if d.name == "clerk"
+    ]
+    body = sweep.provider_task_for(due, GROUPED).draft.body or ""
+    first = body.index("First: check whether clerk now lets rotator-cog")
+    assert "offers a CLI or API to mint them" in body
+    assert "offers a way to check a new value" in body
+    assert first < body.index("Then run from a rotator-cog checkout")
+
+
+def test_a_provider_minted_by_rotate_py_is_not_sent_to_its_console() -> None:
+    minted = {
+        "cadence_days": GROUPED["cadence_days"],
+        "secrets": {
+            "TOKEN": {
+                "kind": "manual",
+                "provider": "doppler",
+                "tier": 0,
+                "mint": {
+                    "doppler-service-token": {
+                        "project": "p",
+                        "config": "c",
+                        "name": "n",
+                    }
+                },
+                "steps": "rotate.py creates it with the Doppler CLI",
+                "verify": "true",
+            }
+        },
+    }
+    (due,) = sweep.provider_due(minted, {}, "prd", now=NOW)
+    body = sweep.provider_task_for(due, minted).draft.body or ""
+    assert "rotate.py mints them with doppler's CLI or API" in body
+    assert "minted in doppler's console" not in body
+    assert (
+        "First: check whether doppler now lets rotator-cog rotate these itself" in body
+    )
+    assert "a way to check a new value" not in body
 
 
 def test_sweeps_ask_for_one_task_per_due_secret_with_a_stable_key(
