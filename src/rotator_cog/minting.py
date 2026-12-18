@@ -16,6 +16,11 @@ rotator itself holds no credential that mints anything.
       doppler-service-account-token:
         service_account: infra-doppler
         name: github-infra-doppler
+      railway-project-token:          # through `railway api`
+        project_id: d7b67eab-...
+        environment: production
+        name: github-iac
+      gcloud-service-account-key: {}  # the account is the current key's
 
 ``name`` is a prefix: each new token is named ``<name>-<year>-<month>``.
 
@@ -26,9 +31,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import tempfile
 import urllib.parse
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 #: Runs a command and returns its stdout; raises on a non-zero exit.
@@ -195,8 +202,208 @@ class DopplerServiceAccountToken:
         self.api("DELETE", f"{self._base()}/token/{quoted}", None)
 
 
-def for_entry(entry: Mapping[str, Any], run: Run, api: Api) -> Minter | None:
-    """The minter an entry's ``mint`` names, or None when it has none."""
+#: The Railway CLI with the owner's own login: a project or API token in the
+#: environment would take its place.
+RAILWAY = ["env", "-u", "RAILWAY_TOKEN", "-u", "RAILWAY_API_TOKEN", "railway", "api"]
+
+
+def _edges(answer: Any, *path: str) -> list[dict[str, Any]]:
+    node = answer
+    for key in ("data", *path, "edges"):
+        node = node.get(key) if isinstance(node, Mapping) else None
+    if not isinstance(node, list):
+        raise MintError(f"Railway's answer had no {'.'.join(path)}")
+    return [e["node"] for e in node if isinstance(e, Mapping) and "node" in e]
+
+
+class RailwayProjectToken:
+    """A project token for one environment, through ``railway api`` (the
+    Railway CLI's GraphQL command, with the owner's own login)."""
+
+    def __init__(self, spec: Mapping[str, Any], run: Run) -> None:
+        _require(spec, "railway-project-token", ("project_id", "environment", "name"))
+        self.project_id = str(spec["project_id"])
+        self.environment = str(spec["environment"])
+        self.prefix = str(spec["name"])
+        self.run = run
+        self._env_id: str | None = None
+
+    def _call(self, document: str, variables: Mapping[str, Any]) -> Any:
+        out = self.run(
+            [*RAILWAY, document, "--variables", json.dumps(variables), "--compact"]
+        )
+        try:
+            return json.loads(out)
+        except ValueError:
+            raise MintError("railway api gave no JSON") from None
+
+    def _environment_id(self) -> str:
+        if self._env_id is None:
+            answer = self._call(
+                "query($id: String!) { project(id: $id) "
+                "{ environments { edges { node { id name } } } } }",
+                {"id": self.project_id},
+            )
+            found = [
+                e["id"]
+                for e in _edges(answer, "project", "environments")
+                if e.get("name") == self.environment
+            ]
+            if len(found) != 1:
+                raise MintError(f"no single Railway environment {self.environment}")
+            self._env_id = str(found[0])
+        return self._env_id
+
+    def _tokens(self) -> list[dict[str, Any]]:
+        answer = self._call(
+            "query($p: String!) { projectTokens(projectId: $p, first: 100) "
+            "{ edges { node { id name createdAt environmentId } } } }",
+            {"p": self.project_id},
+        )
+        env = self._environment_id()
+        return [
+            t for t in _edges(answer, "projectTokens") if t.get("environmentId") == env
+        ]
+
+    def mint(self, today: dt.date) -> Minted:
+        name = token_name(self.prefix, today)
+        answer = self._call(
+            "mutation($input: ProjectTokenCreateInput!) "
+            "{ projectTokenCreate(input: $input) }",
+            {
+                "input": {
+                    "projectId": self.project_id,
+                    "environmentId": self._environment_id(),
+                    "name": name,
+                }
+            },
+        )
+        try:
+            value = answer["data"]["projectTokenCreate"]
+        except (KeyError, TypeError):
+            raise MintError("Railway gave no project token") from None
+        if not isinstance(value, str) or not value:
+            raise MintError("Railway gave no project token")
+        # The mutation answers with the value alone: the new token is the
+        # newest of that name.
+        named = sorted(
+            (t for t in self._tokens() if t.get("name") == name),
+            key=lambda t: str(t.get("createdAt", "")),
+        )
+        if not named:
+            raise MintError("the new Railway token is not in Railway's list")
+        return Minted(value=value, slug=str(named[-1]["id"]))
+
+    def others(self, keep: str) -> list[Token]:
+        return [
+            Token(str(t["id"]), t.get("name", ""), t.get("createdAt", ""))
+            for t in self._tokens()
+            if t.get("id") and t["id"] != keep
+        ]
+
+    def revoke(self, slug: str) -> None:
+        self._call(
+            "mutation($id: String!) { projectTokenDelete(id: $id) }", {"id": slug}
+        )
+
+
+class GcloudServiceAccountKey:
+    """A service account key, through ``gcloud`` with the owner's own login.
+    The account is the one the current key belongs to."""
+
+    def __init__(self, run: Run, current: Callable[[], str] | None) -> None:
+        self.run = run
+        self.current = current
+        self._account: str | None = None
+
+    def _iam_account(self) -> str:
+        if self._account is None:
+            if self.current is None:
+                raise MintError("no current key to name the service account")
+            try:
+                email = json.loads(self.current())["client_email"]
+            except (ValueError, KeyError, TypeError):
+                raise MintError("the current key names no service account") from None
+            self._account = str(email)
+        return f"--iam-account={self._account}"
+
+    def mint(self, today: dt.date) -> Minted:
+        account = self._iam_account()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "key.json"
+            self.run(
+                [
+                    "gcloud",
+                    "iam",
+                    "service-accounts",
+                    "keys",
+                    "create",
+                    str(path),
+                    account,
+                    "--quiet",
+                ]
+            )
+            try:
+                key = json.loads(path.read_text())
+            except (OSError, ValueError):
+                raise MintError("gcloud wrote no key") from None
+        try:
+            slug = str(key["private_key_id"])
+        except (KeyError, TypeError):
+            raise MintError("the new key has no id") from None
+        return Minted(value=json.dumps(key, separators=(",", ":")), slug=slug)
+
+    def others(self, keep: str) -> list[Token]:
+        out = self.run(
+            [
+                "gcloud",
+                "iam",
+                "service-accounts",
+                "keys",
+                "list",
+                self._iam_account(),
+                "--managed-by=user",
+                "--format=json",
+            ]
+        )
+        try:
+            listed = _items(json.loads(out))
+        except ValueError:
+            raise MintError("gcloud gave no list of keys") from None
+        keys = [
+            Token(str(k["name"]).rsplit("/", 1)[-1], "", k.get("validAfterTime", ""))
+            for k in listed
+            if k.get("name")
+        ]
+        return [k for k in keys if k.slug != keep]
+
+    def revoke(self, slug: str) -> None:
+        self.run(
+            [
+                "gcloud",
+                "iam",
+                "service-accounts",
+                "keys",
+                "delete",
+                slug,
+                self._iam_account(),
+                "--quiet",
+            ]
+        )
+
+
+def for_entry(
+    entry: Mapping[str, Any],
+    run: Run,
+    api: Api,
+    current: Callable[[], str] | None = None,
+) -> Minter | None:
+    """The minter an entry's ``mint`` names, or None when it has none.
+
+    ``current`` reads the secret's current value, for a minter that needs
+    something from it (the service account a Google key belongs to); it is
+    called only when minting.
+    """
     spec = entry.get("mint")
     if not spec:
         return None
@@ -207,19 +414,34 @@ def for_entry(entry: Mapping[str, Any], run: Run, api: Api) -> Minter | None:
         return DopplerServiceToken(args or {}, run)
     if kind == "doppler-service-account-token":
         return DopplerServiceAccountToken(args or {}, api)
+    if kind == "railway-project-token":
+        return RailwayProjectToken(args or {}, run)
+    if kind == "gcloud-service-account-key":
+        return GcloudServiceAccountKey(run, current)
     raise MintError(f"unknown mint {kind}")
 
 
-def choose(tokens: list[Token], ask: Callable[[str], str]) -> list[str]:
+def choose(
+    tokens: list[Token], ask: Callable[[str], str], prefix: str | None = None
+) -> list[str]:
     """The slugs of the old tokens the person picks to revoke.
 
     Every token but the new one is offered, numbered; the answer is the
     numbers to revoke, separated by spaces or commas, or blank for none.
+    With ``prefix``, the tokens named like this secret's come first and are
+    marked, since a provider's list can hold other secrets' tokens too.
     """
     if not tokens:
         return []
+    if prefix:
+        tokens = sorted(tokens, key=lambda t: not t.name.startswith(f"{prefix}-"))
     for i, t in enumerate(tokens, 1):
-        print(f"     {i}. {t.name or '(no name)'}  created {t.created_at or '?'}")
+        mine = (
+            "  <- named like this secret's"
+            if prefix and t.name.startswith(f"{prefix}-")
+            else ""
+        )
+        print(f"     {i}. {t.name or '(no name)'}  created {t.created_at or '?'}{mine}")
     while True:
         raw = ask("   revoke which (numbers; blank for none)? ").replace(",", " ")
         picks = raw.split()

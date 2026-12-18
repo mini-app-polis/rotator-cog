@@ -36,7 +36,8 @@ A manual secret whose entry has ``mint`` is minted here instead, with the
 provider's CLI or API under the owner's own login (rotator_cog.minting):
 the new value goes straight to where it is held, and the old one is revoked
 here too, picked from the provider's list. An entry held outside Doppler
-names its Parameter Store ``parameter``, and the value is put there.
+names its Parameter Store ``parameter`` or its ``doppler`` project/config
+outside the vault, and the value is put there.
 
 After the values are stored, the services the entries list are redeployed
 on Railway, once Railway shows the new values, as the worker does, with the
@@ -227,6 +228,23 @@ def doppler_set(project: str, config: str, name: str, value: str) -> None:
     )
 
 
+def doppler_get(project: str, config: str, name: str) -> str:
+    """One value from Doppler, for a minter that needs the current one."""
+    return run(
+        [
+            "doppler",
+            "secrets",
+            "get",
+            name,
+            "--project",
+            project,
+            "--config",
+            config,
+            "--plain",
+        ]
+    )
+
+
 def doppler_names(project: str, config: str) -> set[str]:
     out = run(
         [
@@ -302,7 +320,7 @@ def revoke_old(minter: minting.Minter, keep: str) -> bool:
     if not old:
         print("   no old token to revoke")
         return True
-    picked = minting.choose(old, input)
+    picked = minting.choose(old, input, getattr(minter, "prefix", None))
     for slug in picked:
         minter.revoke(slug)
         print(f"   revoked {slug}")
@@ -588,8 +606,12 @@ def rotate_config(
             minting.for_entry(e, run, doppler_api)
         except minting.MintError as exc:
             sys.exit(f"{n}: {exc}")
-        if e.get("mint") and not e["configs"] and not e.get("parameter"):
-            sys.exit(f"{n} is held outside Doppler and names no parameter")
+        if (
+            e.get("mint")
+            and not e["configs"]
+            and not (e.get("parameter") or e.get("doppler"))
+        ):
+            sys.exit(f"{n} is held outside the vault and names no parameter or doppler")
         if e["configs"] and cfg not in e["configs"]:
             sys.exit(f"{n} is not held in Doppler {cfg} (configs: {e['configs']})")
     mode = "compromised" if args.compromised else "routine"
@@ -662,7 +684,9 @@ def rotate_config(
                     )
                     print(f"   old key {old} deactivated")
         elif kind == "manual" and e.get("mint"):
-            minter = minting.for_entry(e, run, doppler_api)
+            minter = minting.for_entry(
+                e, run, doppler_api, lambda n=n: doppler_get(project, cfg, n)
+            )
             assert minter is not None
             try:
                 new = minter.mint(dt.date.today())
@@ -672,8 +696,11 @@ def rotate_config(
             if e["configs"]:
                 doppler_set(project, cfg, n, new.value)
                 state["digests"][n] = railway_mod.digest(new.value)
-            else:
+            elif e.get("parameter"):
                 ssm_put(e["parameter"], new.value)
+            else:
+                held, _, held_config = str(e["doppler"]).partition("/")
+                doppler_set(held, held_config, n, new.value)
             state.update(stored=True, minter=minter, new_slug=new.slug)
             del new
             print("   minted and stored")
@@ -819,7 +846,11 @@ def rotate_config(
 
 
 def cmd_verify(args, inv) -> int:
-    """Re-run the checks for secrets already rotated, and record the result."""
+    """Re-run the checks for secrets already rotated, and record the result.
+
+    With --dry-run the checks run and nothing is recorded: a way to try a
+    new or changed check without marking a rotation failed.
+    """
     project, cfg = inv["doppler_project"], args.config
     names = list(args.names) or [
         n
@@ -828,7 +859,8 @@ def cmd_verify(args, inv) -> int:
         and cfg in e.get("configs", ["prd"])
         and (e.get("verify") or e["kind"] == "machine-key")
     ]
-    api = record_api_for(args)
+    dry = getattr(args, "dry_run", False)
+    api = None if dry else record_api_for(args)
     failed = []
     for n in names:
         e = entry(inv, n, cfg)
@@ -840,6 +872,10 @@ def cmd_verify(args, inv) -> int:
             continue
         ok = verify(project, cfg, command)
         print(f"{n}: {'verified' if ok else 'VERIFY FAILED'}")
+        if not ok:
+            failed.append(n)
+        if api is None:
+            continue
         # A re-check is not a rotation: it rewrites the verification of the
         # latest one, the event with the same key.
         latest = api.list(name=n, config=cfg, latest=True)
@@ -847,8 +883,6 @@ def cmd_verify(args, inv) -> int:
             api.record(events.rechecked(latest[0], ok))
         else:
             print(f"   no rotation of {n} recorded for {cfg}; nothing to update")
-        if not ok:
-            failed.append(n)
     return 1 if failed else 0
 
 
@@ -1027,6 +1061,11 @@ def main() -> int:
     pv.add_argument("names", nargs="*")
     pv.add_argument("--kind")
     pv.add_argument("--config", default="prd")
+    pv.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="run the checks and print the results; record nothing",
+    )
 
     pp = sub.add_parser(
         "pg-roles", help="rotate the role passwords behind a Postgres entry's URLs"
