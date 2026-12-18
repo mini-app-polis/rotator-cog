@@ -2,22 +2,22 @@
   "repo": "rotator-cog",
   "facts": {
     "secrets_inventoried": {
-      "value": 79,
+      "value": 77,
       "description": "Credentials in the rotation inventory",
       "source": "count: secrets/inventory.yaml secrets",
-      "as_of": "2026-12-16"
+      "as_of": "2026-12-18"
     },
     "secrets_by_kind": {
       "value": {
         "aws-access-key": 4,
         "generated": 4,
         "machine-key": 21,
-        "manual": 49,
+        "manual": 47,
         "provider-api": 1
       },
       "description": "Credentials in the rotation inventory, by kind",
       "source": "count: secrets/inventory.yaml secrets by kind",
-      "as_of": "2026-12-16"
+      "as_of": "2026-12-18"
     },
     "test_functions": {
       "value": 345,
