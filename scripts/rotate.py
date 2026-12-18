@@ -819,7 +819,11 @@ def rotate_config(
 
 
 def cmd_verify(args, inv) -> int:
-    """Re-run the checks for secrets already rotated, and record the result."""
+    """Re-run the checks for secrets already rotated, and record the result.
+
+    With --dry-run the checks run and nothing is recorded: a way to try a
+    new or changed check without marking a rotation failed.
+    """
     project, cfg = inv["doppler_project"], args.config
     names = list(args.names) or [
         n
@@ -828,7 +832,8 @@ def cmd_verify(args, inv) -> int:
         and cfg in e.get("configs", ["prd"])
         and (e.get("verify") or e["kind"] == "machine-key")
     ]
-    api = record_api_for(args)
+    dry = getattr(args, "dry_run", False)
+    api = None if dry else record_api_for(args)
     failed = []
     for n in names:
         e = entry(inv, n, cfg)
@@ -840,6 +845,10 @@ def cmd_verify(args, inv) -> int:
             continue
         ok = verify(project, cfg, command)
         print(f"{n}: {'verified' if ok else 'VERIFY FAILED'}")
+        if not ok:
+            failed.append(n)
+        if api is None:
+            continue
         # A re-check is not a rotation: it rewrites the verification of the
         # latest one, the event with the same key.
         latest = api.list(name=n, config=cfg, latest=True)
@@ -847,8 +856,6 @@ def cmd_verify(args, inv) -> int:
             api.record(events.rechecked(latest[0], ok))
         else:
             print(f"   no rotation of {n} recorded for {cfg}; nothing to update")
-        if not ok:
-            failed.append(n)
     return 1 if failed else 0
 
 
@@ -1027,6 +1034,11 @@ def main() -> int:
     pv.add_argument("names", nargs="*")
     pv.add_argument("--kind")
     pv.add_argument("--config", default="prd")
+    pv.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="run the checks and print the results; record nothing",
+    )
 
     pp = sub.add_parser(
         "pg-roles", help="rotate the role passwords behind a Postgres entry's URLs"

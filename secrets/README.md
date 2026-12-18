@@ -70,7 +70,9 @@ Each run:
    `ok` if its check passed and `failed` if it did not. One with no
    automatic check is recorded `unchecked`: it counts as rotated, and a
    broken value shows up in the failures of whatever uses it. `verify`
-   re-runs the checks later and rewrites the latest event's result.
+   re-runs the checks later and rewrites the latest event's result;
+   `verify --dry-run` runs them and records nothing, to try a new or
+   changed check without marking a rotation failed.
 
 There are two modes:
 
