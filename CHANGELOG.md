@@ -1,3 +1,10 @@
+# [1.47.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.46.0...v1.47.0) (2026-12-19)
+
+
+### Features
+
+* **worker:** reach Doppler only as the rotator's identity; retire the stored tokens ([67da4c0](https://github.com/mini-app-polis/rotator-cog/commit/67da4c0bc0a95a8b413c93749a249220c138df01))
+
 # [1.46.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.45.0...v1.46.0) (2026-12-18)
 
 
