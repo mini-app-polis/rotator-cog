@@ -29,7 +29,7 @@ API = "https://api.test.invalid"
 DOPPLER_TOKEN = "dp.st.prd.token-for-integration-tests"
 RAILWAY_TOKEN = "railway-project-token-for-integration-tests"
 PARAMETERS = {
-    "/rotator/doppler/prd": DOPPLER_TOKEN,
+    "/rotator/doppler/identity": "11111111-2222-3333-4444-555555555555",
     "/rotator/railway/prd": RAILWAY_TOKEN,
 }
 
