@@ -17,9 +17,9 @@ from collections.abc import Iterator
 import pytest
 import respx
 from mini_app_polis.api import client as api_client
-from wiring import API, World, ssm_client
+from wiring import API, DOPPLER_TOKEN, World, ssm_client
 
-from rotator_cog import doppler, railway, worker
+from rotator_cog import doppler, oidc, railway, worker
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("KAIANO_API_BASE_URL", API)
     monkeypatch.setenv("ROTATOR_COG_API_KEY", "rotator-cog-key-for-tests")
-    monkeypatch.setenv("DOPPLER_TOKEN_PRD_PARAMETER", "/rotator/doppler/prd")
+    monkeypatch.setenv("DOPPLER_IDENTITY_PARAMETER", "/rotator/doppler/identity")
     monkeypatch.setenv("RAILWAY_TOKEN_PRD_PARAMETER", "/rotator/railway/prd")
     monkeypatch.delenv("SSM_PARAMETERS", raising=False)
     monkeypatch.delenv("SENTRY_DSN_COGS", raising=False)
@@ -37,6 +37,9 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
     boto3.client = lambda service, **kw: ssm_client()  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "boto3", boto3)
 
+    # The STS and Doppler trade is oidc.py's, tested on its own: here the
+    # identity is traded for the token the fake Doppler expects.
+    monkeypatch.setattr(oidc, "doppler_token", lambda identity: DOPPLER_TOKEN)
     monkeypatch.setattr(doppler, "RETRY_WAIT_SECONDS", 0)
     monkeypatch.setattr(railway, "RETRY_WAIT_SECONDS", 0)
     monkeypatch.setattr(railway, "POLL_SECONDS", 0)

@@ -101,8 +101,9 @@ record through the real Doppler, Railway and API clients, with the far
 ends faked at the wire by respx and wired to each other as the real ones
 are.
 
-The worker itself runs only on Lambda: its Doppler and Railway tokens are
-in Parameter Store, never on a laptop.
+The worker itself runs only on Lambda: it reaches Doppler by trading an STS
+token as its Doppler identity, and its Railway tokens are in Parameter
+Store, never on a laptop.
 
 ## Decisions
 
