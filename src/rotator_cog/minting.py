@@ -80,14 +80,18 @@ class Minter(Protocol):
     tokens beside it, and revoke an old one. ``for_entry`` builds one from an
     inventory entry's ``mint`` spec; rotate.py drives it."""
 
-    def mint(self, today: dt.date) -> Minted: ...
+    def mint(self, today: dt.date) -> Minted:
+        """A new token named for ``today``'s month; its value is shown once."""
 
-    def others(self, keep: str) -> list[Token]: ...
+    def others(self, keep: str) -> list[Token]:
+        """The tokens beside the one named ``keep``: the ones a rotation may revoke."""
 
-    def revoke(self, slug: str) -> None: ...
+    def revoke(self, slug: str) -> None:
+        """Revoke the token ``slug`` names."""
 
 
 def token_name(prefix: str, today: dt.date) -> str:
+    """A minted token's name: ``prefix`` and the month, e.g. rotator-prd-2026-12."""
     return f"{prefix}-{today:%Y-%m}"
 
 
@@ -126,6 +130,7 @@ class DopplerServiceToken:
         return ["--project", self.project, "--config", self.config]
 
     def mint(self, today: dt.date) -> Minted:
+        """Mint a new token named for ``today``'s month (see Minter.mint)."""
         out = self.run(
             [
                 "doppler",
@@ -146,6 +151,7 @@ class DopplerServiceToken:
             raise MintError("doppler configs tokens create gave no token") from None
 
     def others(self, keep: str) -> list[Token]:
+        """The other tokens of this kind, besides ``keep`` (see Minter.others)."""
         out = self.run(["doppler", "configs", "tokens", *self._where(), "--json"])
         try:
             listed = _items(json.loads(out))
@@ -158,6 +164,7 @@ class DopplerServiceToken:
         ]
 
     def revoke(self, slug: str) -> None:
+        """Revoke the token ``slug`` names (see Minter.revoke)."""
         self.run(
             ["doppler", "configs", "tokens", "revoke", slug, *self._where(), "--silent"]
         )
@@ -189,6 +196,7 @@ class DopplerServiceAccountToken:
         return f"/v3/workplace/service_accounts/service_account/{quoted}/tokens"
 
     def mint(self, today: dt.date) -> Minted:
+        """Mint a new token named for ``today``'s month (see Minter.mint)."""
         answer = self.api(
             "POST", self._base(), {"name": token_name(self.prefix, today)}
         )
@@ -198,6 +206,7 @@ class DopplerServiceAccountToken:
             raise MintError("Doppler's API gave no service account token") from None
 
     def others(self, keep: str) -> list[Token]:
+        """The other tokens of this kind, besides ``keep`` (see Minter.others)."""
         listed = _items(self.api("GET", f"{self._base()}?per_page=100", None))
         return [
             Token(t["slug"], t.get("name", ""), t.get("created_at", ""))
@@ -206,6 +215,7 @@ class DopplerServiceAccountToken:
         ]
 
     def revoke(self, slug: str) -> None:
+        """Revoke the token ``slug`` names (see Minter.revoke)."""
         quoted = urllib.parse.quote(slug, safe="")
         self.api("DELETE", f"{self._base()}/token/{quoted}", None)
 
@@ -274,6 +284,7 @@ class RailwayProjectToken:
         ]
 
     def mint(self, today: dt.date) -> Minted:
+        """Mint a new token named for ``today``'s month (see Minter.mint)."""
         name = token_name(self.prefix, today)
         answer = self._call(
             "mutation($input: ProjectTokenCreateInput!) "
@@ -303,6 +314,7 @@ class RailwayProjectToken:
         return Minted(value=value, slug=str(named[-1]["id"]))
 
     def others(self, keep: str) -> list[Token]:
+        """The other tokens of this kind, besides ``keep`` (see Minter.others)."""
         return [
             Token(str(t["id"]), t.get("name", ""), t.get("createdAt", ""))
             for t in self._tokens()
@@ -310,6 +322,7 @@ class RailwayProjectToken:
         ]
 
     def revoke(self, slug: str) -> None:
+        """Revoke the token ``slug`` names (see Minter.revoke)."""
         self._call(
             "mutation($id: String!) { projectTokenDelete(id: $id) }", {"id": slug}
         )
@@ -336,6 +349,7 @@ class GcloudServiceAccountKey:
         return f"--iam-account={self._account}"
 
     def mint(self, today: dt.date) -> Minted:
+        """Mint a new token named for ``today``'s month (see Minter.mint)."""
         account = self._iam_account()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "key.json"
@@ -370,6 +384,7 @@ class GcloudServiceAccountKey:
         )
 
     def others(self, keep: str) -> list[Token]:
+        """The other tokens of this kind, besides ``keep`` (see Minter.others)."""
         out = self.run(
             [
                 "gcloud",
@@ -394,6 +409,7 @@ class GcloudServiceAccountKey:
         return [k for k in keys if k.slug != keep]
 
     def revoke(self, slug: str) -> None:
+        """Revoke the token ``slug`` names (see Minter.revoke)."""
         self.run(
             [
                 "gcloud",
@@ -441,6 +457,7 @@ class DiscordWebhook:
         return self._old
 
     def mint(self, today: dt.date) -> Minted:
+        """Mint a new token named for ``today``'s month (see Minter.mint)."""
         old = self._old_hook()
         if self.read is None or self.http is None:
             raise MintError("no bot token to make a webhook with")
@@ -462,12 +479,14 @@ class DiscordWebhook:
         )
 
     def others(self, keep: str) -> list[Token]:
+        """The other tokens of this kind, besides ``keep`` (see Minter.others)."""
         old = self._old_hook()
         if str(old.get("id")) == keep:
             return []
         return [Token(str(old.get("id")), str(old.get("name") or ""), "")]
 
     def revoke(self, slug: str) -> None:
+        """Revoke the token ``slug`` names (see Minter.revoke)."""
         old = self._old_hook()
         if str(old.get("id")) != slug or self.http is None or self._old_url is None:
             raise MintError("only the webhook this one replaced can be deleted")

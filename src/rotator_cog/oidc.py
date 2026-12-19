@@ -99,6 +99,7 @@ def sts_token(
     transport: httpx.BaseTransport | None = None,
 ) -> str:
     """A JWT from STS naming the worker's role, for Doppler's audience."""
+    # no-retry: the request goes through _post, which tries it ATTEMPTS times.
     region = region or _region()
     url = f"https://sts.{region}.amazonaws.com/"
     body = urlencode(
@@ -135,6 +136,7 @@ def exchange(
     identity: str, jwt: str, *, transport: httpx.BaseTransport | None = None
 ) -> str:
     """Doppler's short-lived token for ``identity``, traded for ``jwt``."""
+    # no-retry: the request goes through _post, which tries it ATTEMPTS times.
     what = "trade the STS token at Doppler"
     with httpx.Client(timeout=TIMEOUT_SECONDS, transport=transport) as client:
         response = _post(
