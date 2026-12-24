@@ -221,6 +221,37 @@ inventory or not held in the config is refused before anything is sent, and so
 are the secrets rotator-cog itself needs; rotate those by hand with
 `rotate.py rotate --compromised`. Never put a value in `--reason`.
 
+A leaked secret should be off even when replacing it has to wait. Switch it
+off, and prove it, with:
+
+```sh
+doppler run --project owner-session --config prd -- uv run scripts/rotate.py switch-off BREVO_API_KEY [--config dev]
+```
+
+1. The secret must be reported and not yet rotated (`report` above); anything
+   else is refused.
+2. It prints what stops working and the exact step (the entry's
+   `switch_off`), and opens the provider's page. Do the step, then answer `y`.
+3. It then tries the value against the provider, with the entry's `verify`
+   under `doppler run` (the value is only ever an environment variable):
+   - the provider answers 401 or 403: recorded as switched off and checked
+     (`refused`);
+   - the value still works: it says **STILL LIVE**, records nothing and exits
+     non-zero; check the step and run it again;
+   - no answer, a timeout, a 429 or a 5xx: reported as not checked, never as
+     off, with what limits the damage from our side (the entry's `limits`, or
+     that nothing does). Records nothing and exits non-zero; run it again
+     once the provider answers;
+   - the entry has no automatic check: recorded as switched off, not checked,
+     on your word (`unchecked`).
+4. A secret that can only be replaced (no `switch_off`, or `how: replace`) is
+   refused with its `rotate --compromised` command. Switching off is always
+   your click or command; the worker never does it. It never counts as
+   rotated: replace the value as usual afterwards.
+
+`rotate.py list` shows reported secrets not yet rotated first, each with
+whether it is switched off and how that was shown.
+
 When a place that holds our secrets is breached, use the runbook below. The first use
 was the Railway incident of 2026-10-21, in which environment variables
 were read decrypted. Everything in Doppler was in Railway, so everything

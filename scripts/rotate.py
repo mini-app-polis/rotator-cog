@@ -13,6 +13,12 @@
     uv run scripts/rotate.py rotate --provider PROVIDER --reason TEXT [--value-file NAME=PATH ...]
     uv run scripts/rotate.py report NAME [NAME ...] --reason TEXT [--config prd|dev]
 
+    uv run scripts/rotate.py switch-off NAME [--config prd|dev]
+
+`switch-off` stops a reported secret working at its provider before it is
+replaced, then proves it: the person does the step, and the value is tried
+against the provider. Only a 401 or 403 is recorded as off.
+
 `report` tells the API these secrets leaked, in every config that holds them
 unless one is given: the worker rotates the ones it can at once, and one task
 with the exact steps comes for each other. It prints which, and the command to
@@ -75,6 +81,7 @@ import os
 import secrets as pysecrets
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -89,6 +96,7 @@ from mini_app_polis.api.contract import (
     RotationEventCreate,
     RotationIncidentAccepted,
     RotationIncidentRequest,
+    RotationIncidentSwitchedOff,
 )
 from pydantic import ValidationError
 
@@ -159,6 +167,17 @@ class Record:
     def report(self, request: RotationIncidentRequest) -> RotationIncidentAccepted:
         """Start an incident over the secrets the request reports."""
         return self._client.start_rotation_incident(request)
+
+    def compromised(self) -> list:
+        """Every reported secret not yet rotated, oldest report first."""
+        return self._client.list_compromised()
+
+    def switched_off(self, incident_id: str, name: str, config: str, check: str):
+        """Record a reported secret as switched off at its provider."""
+        self._client.mark_rotation_incident_switched_off(
+            incident_id,
+            RotationIncidentSwitchedOff(name=name, config=config, check=check),
+        )
 
     def list(
         self, *, name: str | None = None, config=None, latest: bool = False
@@ -425,6 +444,49 @@ def verify(project: str, config: str, command: str) -> bool:
     return p.returncode == 0
 
 
+#: Wraps curl so the provider's HTTP status of each call is appended to the
+#: file named by SWITCH_OFF_STATUS, leaving the check's own output alone.
+PROBE_PRELUDE = (
+    "curl() { command curl --max-time 30 --write-out "
+    '"%output{$SWITCH_OFF_STATUS}%{http_code}\\n" "$@"; }; '
+)
+PROBE_TIMEOUT_SECONDS = 90.0
+
+
+def probe(project: str, config: str, command: str) -> tuple[int, int | None]:
+    """Run an entry's check as ``verify`` does, and also return the provider's
+    last HTTP status: (exit code, status). No status when the check made no
+    curl call or got no answer; a check that outlives the timeout is a failure
+    with no status. The value reaches it only as an environment variable."""
+    with tempfile.TemporaryDirectory() as tmp:
+        status_file = Path(tmp) / "status"
+        try:
+            p = subprocess.run(
+                [
+                    "doppler",
+                    "run",
+                    "--project",
+                    project,
+                    "--config",
+                    config,
+                    "--",
+                    "sh",
+                    "-c",
+                    PROBE_PRELUDE + command,
+                ],
+                env={**os.environ, "SWITCH_OFF_STATUS": str(status_file)},
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=PROBE_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return 1, None
+        lines = status_file.read_text().split() if status_file.exists() else []
+    last = lines[-1] if lines else ""
+    return p.returncode, int(last) if last.isdigit() and int(last) else None
+
+
 def machine_name(var: str) -> str:
     return var.removesuffix("_API_KEY").lower().replace("_", "-")
 
@@ -451,6 +513,7 @@ def confirm(prompt: str) -> bool:
 def cmd_list(args, inv) -> None:
     seen = events.last_minted(record_api_for(args).list(latest=True))
     today = dt.datetime.now(dt.UTC)
+    reported = {(c.name, c.config): c for c in record_api_for(args).compromised()}
     rows = []
     for name in inv["secrets"]:
         e = entry(inv, name)
@@ -473,18 +536,94 @@ def cmd_list(args, inv) -> None:
                 age, due = None, True
             if args.due and not due:
                 continue
+            leak = reported.get((name, "prd" if cfg == "-" else cfg))
             rows.append(
                 (
+                    leak is None,
                     e["tier"],
                     name,
                     cfg,
                     e["kind"],
                     last[:10] if last else "never",
                     "DUE" if due else f"{cadence - age}d",
+                    switched_off_label(leak),
                 )
             )
+    # Reported and not yet rotated first, each with whether it is switched off.
     for r in sorted(rows):
-        print(f"t{r[0]}  {r[1]:<38} {r[2]:<4} {r[3]:<15} {r[4]:<11} {r[5]}")
+        print(f"t{r[1]}  {r[2]:<38} {r[3]:<4} {r[4]:<15} {r[5]:<11} {r[6]}{r[7]}")
+
+
+def switched_off_label(leak) -> str:
+    """The list column for a reported secret: whether it is switched off."""
+    if leak is None:
+        return ""
+    if leak.switched_off_at is None:
+        return "  REPORTED, not switched off"
+    return f"  REPORTED, switched off ({leak.switched_off_check})"
+
+
+def cmd_switch_off(args, inv) -> int:
+    """Switch a reported secret off at its provider, and prove it.
+
+    Prints what stops and the exact step, opens the provider's page and waits
+    for the person, then tries the value against the provider. Only a 401 or
+    403 is recorded (``refused``); a value that still works records nothing
+    and fails the command; no answer, a timeout, a 429 or a 5xx is not checked.
+    An entry with no automatic check is recorded ``unchecked``, on the
+    person's word. The value reaches the check only as an environment variable
+    under ``doppler run``.
+    """
+    name, cfg = args.name, args.config
+    api = record_api_for(args)
+    leak = {(c.name, c.config): c for c in api.compromised()}.get((name, cfg))
+    if leak is None:
+        sys.exit(
+            f"{name} in {cfg} is not reported, or is already rotated; "
+            f"report it first: rotate.py report {name} --reason TEXT"
+        )
+    e = entry(inv, name, cfg)
+    refusal_text = entries.switch_off_refusal(
+        name, e, cfg, f"incident-{leak.incident_id}"
+    )
+    if refusal_text:
+        sys.exit(refusal_text)
+    off = e["switch_off"]
+    print(f"{name} in {cfg}: switch it off ({off['how']})")
+    print(f"  what stops working: {off['stops']}")
+    print(f"  the step: {off['step']}")
+    page = entries.SWITCH_OFF_PAGES.get(entries.provider_of(name, e))
+    if page:
+        print(f"  opening {page}")
+        subprocess.run(["open", page], check=False)
+    if not confirm("switched off at the provider?"):
+        print("nothing recorded")
+        return 1
+
+    command = e.get("verify") or (
+        machine_verify(inv, name, cfg) if e["kind"] == "machine-key" else None
+    )
+    if not command:
+        api.switched_off(leak.incident_id, name, cfg, "unchecked")
+        print(f"{name}: recorded switched off, not checked (no automatic check)")
+        return 0
+
+    code, status = probe(inv["doppler_project"], cfg, command)
+    outcome = entries.classify_probe(code, status)
+    if outcome == entries.REFUSED:
+        api.switched_off(leak.incident_id, name, cfg, "refused")
+        print(f"{name}: switched off; the provider refuses it (HTTP {status})")
+        return 0
+    if outcome == entries.LIVE:
+        print(f"{name}: STILL LIVE: the provider accepts the value; nothing recorded")
+        return 1
+    print(f"{name}: not checked: the provider gave no refusal; nothing recorded")
+    limits = off["limits"].strip()
+    if limits.lower().rstrip(".") == "nothing":
+        print("  nothing limits the damage from our side")
+    else:
+        print(f"  what limits the damage from our side: {limits}")
+    return 1
 
 
 def cmd_check(args, inv) -> int:
@@ -1553,6 +1692,14 @@ def main() -> int:
         help="run the checks and print the results; record nothing",
     )
 
+    ps = sub.add_parser(
+        "switch-off",
+        help="switch a reported secret off at its provider, and prove the "
+        "provider refuses it",
+    )
+    ps.add_argument("name")
+    ps.add_argument("--config", choices=entries.CONFIGS, default="prd")
+
     pp = sub.add_parser(
         "pg-roles", help="rotate the role passwords behind a Postgres entry's URLs"
     )
@@ -1603,6 +1750,8 @@ def dispatch(args, inv) -> int:
         return cmd_pg_roles(args, inv)
     if args.cmd == "verify":
         return cmd_verify(args, inv)
+    if args.cmd == "switch-off":
+        return cmd_switch_off(args, inv)
     return cmd_rotate(args, inv)
 
 
