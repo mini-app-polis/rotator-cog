@@ -63,6 +63,43 @@ ROTATOR_OWN = {
 }
 
 
+#: Where each provider's switch-off is done, opened for the person. A provider
+#: not listed has no page opened: the entry's step says where to go.
+SWITCH_OFF_PAGES = {"brevo": "https://app.brevo.com/settings/keys/api"}
+
+#: What a provider's answer to a switched-off value can make of it.
+REFUSED, LIVE, NOT_CHECKED = "refused", "live", "not checked"
+
+#: The only answers that prove a value is off.
+REFUSING_STATUSES = frozenset({401, 403})
+
+
+def classify_probe(returncode: int, status: int | None) -> str:
+    """What a check of a switched-off value proved.
+
+    ``live``: the check passed, so the value still works. ``refused``: the
+    check failed and the provider's last answer was 401 or 403. Anything else
+    (no answer, a timeout, 429, a 5xx, another status) proves nothing.
+    """
+    if returncode == 0:
+        return LIVE
+    if status in REFUSING_STATUSES:
+        return REFUSED
+    return NOT_CHECKED
+
+
+def switch_off_refusal(
+    name: str, entry: Mapping[str, Any], config: str, reason: str
+) -> str | None:
+    """Why ``name`` cannot be switched off, with the command that replaces it
+    (giving ``reason``), or None when its entry says how it is switched off."""
+    off = entry.get("switch_off")
+    if off and off.get("how") != "replace":
+        return None
+    command = compromised_command(name, config, reason)
+    return f"{name} can only be replaced, not switched off; rotate it: {command}"
+
+
 class ReportRefused(ValueError):
     """A report that names something it cannot cover; nothing is sent."""
 
