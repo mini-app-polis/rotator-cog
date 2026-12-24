@@ -1393,6 +1393,7 @@ def expand_incident(
                     f"{name} in {config}",
                 )
             if not listed:
+                report.note(f"{heading}: no reported secret to cover", heading)
                 return
         api = api_factory(MACHINE_NAME)
         registered = api.register(incident_id, incident_mod.registration(listed))

@@ -143,8 +143,6 @@ NEW_SECRET_SETTLES = timedelta(days=7)
 #: Names Doppler adds to every config.
 DOPPLER_OWN = frozenset({"DOPPLER_PROJECT", "DOPPLER_CONFIG", "DOPPLER_ENVIRONMENT"})
 
-#: How a person runs rotate.py: it reads the owner API key from Doppler's
-#: owner-session project, whichever config the secret being rotated is in.
 ROTATE = entries.ROTATE_COMMAND
 
 
