@@ -205,7 +205,23 @@ referenced, the reader starts without the value, and a machine key logs
 
 ## Compromise runbook
 
-Use this when a place that holds our secrets is breached. The first use
+When one or a few secrets leak, report them with one command:
+
+```sh
+doppler run --project owner-session --config prd -- uv run scripts/rotate.py report BREVO_API_KEY --reason "pasted into a public gist"
+```
+
+It reports each secret in every config that holds it (add `--config dev` for
+one), and prints for each whether the worker rotates it now or a task with the
+exact steps is coming, with the command to run without waiting. A task says
+the secret was reported and why, how to switch it off (the entry's
+`switch_off`), what stops while it is off, the rotate command and what the
+secret can do. Reporting again makes no second job or task. A name not in the
+inventory or not held in the config is refused before anything is sent, and so
+are the secrets rotator-cog itself needs; rotate those by hand with
+`rotate.py rotate --compromised`. Never put a value in `--reason`.
+
+When a place that holds our secrets is breached, use the runbook below. The first use
 was the Railway incident of 2026-10-21, in which environment variables
 were read decrypted. Everything in Doppler was in Railway, so everything
 in Doppler is treated as exposed.

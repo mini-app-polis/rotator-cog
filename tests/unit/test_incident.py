@@ -395,7 +395,7 @@ def test_an_incident_message_is_expanded(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(
         worker,
         "expand_incident",
-        lambda incident_id, *, run_id: seen.append(incident_id),
+        lambda incident_id, *, run_id, reported=None: seen.append(incident_id),
     )
     body = json.dumps(
         {
