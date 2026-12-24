@@ -1,3 +1,13 @@
+# [1.48.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.47.11...v1.48.0) (2026-12-24)
+
+### Bug Fixes
+
+* **review:** address the review's findings on [#248](https://github.com/mini-app-polis/rotator-cog/issues/248) ([36a6bcb](https://github.com/mini-app-polis/rotator-cog/commit/36a6bcba1896eb6b22920cadad48ae0c04745e19))
+
+### Features
+
+* **rotate:** report compromised secrets with one command ([439a715](https://github.com/mini-app-polis/rotator-cog/commit/439a7156b84bd2ed28d2df9e49cee9ca798f4f6a))
+
 ## [1.47.11](https://github.com/mini-app-polis/rotator-cog/compare/v1.47.10...v1.47.11) (2026-12-24)
 
 ### Bug Fixes
