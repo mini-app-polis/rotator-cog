@@ -14,6 +14,7 @@ Standard library only, so ``scripts/rotate.py`` can import it.
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping
 from typing import Any
 
@@ -22,6 +23,76 @@ CONFIGS = ("prd", "dev")
 
 #: The slot the API also accepts a key from while callers move to the new one.
 PREVIOUS_SUFFIX = "_PREVIOUS"
+
+#: The kinds the worker rotates. The others are rotated with scripts/rotate.py:
+#: a generated secret's check runs under the doppler CLI, which the function
+#: does not have.
+WORKER_KINDS = frozenset({"machine-key", "aws-access-key", "provider-api"})
+
+#: The providers whose API the worker mints a provider-api secret through.
+PROVIDERS = frozenset({"cloudflare-turnstile"})
+
+#: The Railway service that accepts a machine's previous key.
+ACCEPTING_SERVICE = "api-kaianolevine-com"
+
+#: How a person runs rotate.py: it reads the owner API key from Doppler's
+#: owner-session project, whichever config the secret being rotated is in.
+ROTATE_COMMAND = (
+    "doppler run --project owner-session --config prd -- "
+    "uv run scripts/rotate.py rotate"
+)
+
+#: The secrets rotator-cog itself needs to rotate or report, each with why a
+#: report cannot cover it: invalidating one at once would cut the rotator off
+#: from what it needs to finish.
+ROTATOR_OWN = {
+    "ROTATOR_COG_API_KEY": (
+        "rotator-cog records every rotation with it, so invalidating it at once "
+        "would leave the rotator unable to record any"
+    ),
+    "OWNER_CONSOLE_API_KEY": ("this command presents it to the API to send the report"),
+    "ROTATOR_RAILWAY_TOKEN_PRD": (
+        "rotator-cog redeploys production services with it to finish a rotation"
+    ),
+    "ROTATOR_RAILWAY_TOKEN_DEV": (
+        "rotator-cog redeploys development services with it to finish a rotation"
+    ),
+    "ROTATOR_CLOUDFLARE_TURNSTILE_TOKEN": (
+        "rotator-cog mints the Turnstile secret with it"
+    ),
+}
+
+
+class ReportRefused(ValueError):
+    """A report that names something it cannot cover; nothing is sent."""
+
+
+def compromised_command(name: str, config: str, reason: str) -> str:
+    """The command that rotates ``name`` in ``config`` compromised, at once."""
+    command = f"{ROTATE_COMMAND} {name} --compromised --reason {shlex.quote(reason)}"
+    if config != "prd":
+        command += f" --config {config}"
+    return command
+
+
+def worker_refusal(entry: Mapping[str, Any], config: str) -> str | None:
+    """Why the worker would not rotate ``entry`` in ``config``, or None when it
+    would accept a job for it."""
+    kind = entry.get("kind")
+    if kind not in WORKER_KINDS:
+        return f"kind {kind} is not rotated by the worker"
+    if config not in entry.get("configs", ["prd"]):
+        return f"not held in {config}"
+    if entry.get("steps"):
+        return "needs a manual step: rotate it with rotate.py"
+    redeploy = redeploy_for(entry, config)
+    if kind == "machine-key" and ACCEPTING_SERVICE not in redeploy:
+        return f"{ACCEPTING_SERVICE} is not in its redeploy list"
+    if kind == "aws-access-key" and not (entry.get("iam_user") and entry.get("id_var")):
+        return "an AWS key entry needs iam_user and id_var"
+    if kind == "provider-api" and entry.get("provider") not in PROVIDERS:
+        return f"provider {entry.get('provider')} is not one the worker mints through"
+    return None
 
 
 def previous_name(name: str) -> str:
@@ -67,6 +138,35 @@ def manual_by_provider(
             if held_in(entry, config):
                 found.setdefault(provider_of(name, entry), []).append((name, config))
     return found
+
+
+def report_plan(
+    inventory: Mapping[str, Any], names: list[str], config: str | None = None
+) -> list[tuple[str, str]]:
+    """(name, config) for each secret a report covers: ``config`` alone when
+    given, else every config that holds it.
+
+    Raises :class:`ReportRefused`, naming every problem, for a name not in the
+    inventory, one not held in ``config`` and one the rotator itself needs.
+    """
+    secrets: Mapping[str, Any] = inventory["secrets"]
+    plan: list[tuple[str, str]] = []
+    problems: list[str] = []
+    for name in dict.fromkeys(names):
+        entry = secrets.get(name)
+        if entry is None:
+            problems.append(f"{name} is not in the inventory")
+        elif name in ROTATOR_OWN:
+            problems.append(f"{name} cannot be reported: {ROTATOR_OWN[name]}")
+        else:
+            held = [c for c in CONFIGS if held_in(entry, c)]
+            if config is not None and config not in held:
+                problems.append(f"{name} is not held in {config}")
+            else:
+                plan.extend((name, c) for c in ([config] if config else held))
+    if problems:
+        raise ReportRefused("; ".join(problems))
+    return plan
 
 
 def for_config(entry: Mapping[str, Any], config: str) -> dict[str, Any]:

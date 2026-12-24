@@ -143,12 +143,7 @@ NEW_SECRET_SETTLES = timedelta(days=7)
 #: Names Doppler adds to every config.
 DOPPLER_OWN = frozenset({"DOPPLER_PROJECT", "DOPPLER_CONFIG", "DOPPLER_ENVIRONMENT"})
 
-#: How a person runs rotate.py: it reads the owner API key from Doppler's
-#: owner-session project, whichever config the secret being rotated is in.
-ROTATE = (
-    "doppler run --project owner-session --config prd -- "
-    "uv run scripts/rotate.py rotate"
-)
+ROTATE = entries.ROTATE_COMMAND
 
 
 class SweepApi(Protocol):
@@ -651,6 +646,24 @@ def provider_updates(
     return out
 
 
+def switch_off_lines(entry: Mapping[str, Any]) -> list[str]:
+    """How to switch the secret off while the provider is still being told:
+    the entry's ``switch_off`` fields, or that none is recorded."""
+    off = entry.get("switch_off")
+    if not off:
+        return [
+            "Switch-off: none is recorded for this secret; rotate it now "
+            "(the command below).",
+            "",
+        ]
+    return [
+        f"Switch it off now ({off['how']}): {off['step']}",
+        f"What stops while it is off: {off['stops']}",
+        f"What limits the damage meanwhile: {off['limits']}",
+        "",
+    ]
+
+
 def incident_task_for(
     name: str,
     entry: Mapping[str, Any],
@@ -658,21 +671,30 @@ def incident_task_for(
     incident_id: str,
     *,
     why: str,
+    reason: str | None = None,
 ) -> TaskCreateRequest:
     """The task asking a person to invalidate ``name`` in ``config`` for an
     incident: how, never a value.
 
     ``why`` says why a person does it (the worker does not rotate its kind,
-    or the worker's job for it failed). The task's key ends in the incident
-    id, so asking again for the same incident makes no second task, and an
+    or the worker's job for it failed). ``reason`` is given for an incident
+    that reported this secret: the task then says it was reported and why,
+    and how to switch it off first. The task's key ends in the incident id,
+    so asking again for the same incident makes no second task, and an
     incident task and an ordinary cycle task for the secret can both be
     open: one rotation closes both.
     """
-    command = f"{ROTATE} {name} --compromised --reason incident-{incident_id}"
-    if config != "prd":
-        command += f" --config {config}"
-    lines = [
-        f"Rotation incident {incident_id}: every secret is being invalidated.",
+    command = entries.compromised_command(name, config, f"incident-{incident_id}")
+    if reason is None:
+        lines = [f"Rotation incident {incident_id}: every secret is being invalidated."]
+    else:
+        lines = [
+            f"{name} in {config} was reported compromised (incident "
+            f"{incident_id}): {reason}",
+            "",
+            *switch_off_lines(entry),
+        ]
+    lines += [
         why,
         "",
         f"Run from a rotator-cog checkout: `{command}`",

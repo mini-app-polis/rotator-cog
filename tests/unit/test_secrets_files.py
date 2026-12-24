@@ -68,6 +68,19 @@ def test_a_per_config_redeploy_names_only_configs_the_entry_is_held_in() -> None
             assert all(isinstance(v, list) for v in redeploy.values()), name
 
 
+def test_a_switch_off_is_pause_delete_or_replace_with_every_field() -> None:
+    found = {
+        name: entry["switch_off"]
+        for name, entry in _inventory()["secrets"].items()
+        if "switch_off" in entry
+    }
+    assert "BREVO_API_KEY" in found
+    for name, off in found.items():
+        assert set(off) == {"how", "step", "stops", "limits"}, name
+        assert off["how"] in ("pause", "delete", "replace"), name
+        assert all(isinstance(v, str) and v.strip() for v in off.values()), name
+
+
 def test_every_mint_is_a_manual_secret_with_a_valid_spec() -> None:
     def never(*args: object) -> str:
         raise AssertionError("a spec check calls nothing")

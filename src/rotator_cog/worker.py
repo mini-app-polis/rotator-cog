@@ -151,13 +151,10 @@ MESSAGE_GROUP = "rotator"
 #: This cog's name to the API, which picks its key; also the actor recorded.
 MACHINE_NAME = "rotator-cog"
 
-#: The kinds the worker rotates. The others are rotated with scripts/rotate.py:
-#: a generated secret's check runs under the doppler CLI, which the function
-#: does not have.
-WORKER_KINDS = frozenset({"machine-key", "aws-access-key", "provider-api"})
-
-#: The providers whose API the worker mints a provider-api secret through.
-PROVIDERS = frozenset({"cloudflare-turnstile"})
+#: The kinds the worker rotates, and the providers whose API it mints a
+#: provider-api secret through (entries.py, so rotate.py can tell too).
+WORKER_KINDS = entries.WORKER_KINDS
+PROVIDERS = entries.PROVIDERS
 
 #: Where the Cloudflare token that rotates the Turnstile secret is, and the
 #: widget it belongs to: environment variables infra sets. None is secret.
@@ -183,7 +180,7 @@ RAILWAY_ENVIRONMENTS = {"prd": "production", "dev": "development"}
 
 #: The service that accepts a machine key, and so must know a new one
 #: before its callers present it.
-ACCEPTING_SERVICE = "api-kaianolevine-com"
+ACCEPTING_SERVICE = entries.ACCEPTING_SERVICE
 
 #: The sweep rotates what is due only when this is "true". Unset, it still
 #: retires previous keys and reports what is due and any drift, so the
@@ -273,23 +270,10 @@ def validate(job: RotationRequest, inventory: Mapping[str, Any]) -> dict[str, An
     entry = (inventory.get("secrets") or {}).get(job.name)
     if entry is None:
         raise InvalidJob("not in the inventory")
-    kind = entry.get("kind")
-    if kind not in WORKER_KINDS:
-        raise InvalidJob(f"kind {kind} is not rotated by the worker")
-    if job.config not in entry.get("configs", ["prd"]):
-        raise InvalidJob(f"not held in {job.config}")
-    if entry.get("steps"):
-        raise InvalidJob("needs a manual step: rotate it with rotate.py")
-    resolved = entries.for_config(entry, job.config)
-    if kind == "machine-key" and ACCEPTING_SERVICE not in resolved["redeploy"]:
-        raise InvalidJob(f"{ACCEPTING_SERVICE} is not in its redeploy list")
-    if kind == "aws-access-key" and not (entry.get("iam_user") and entry.get("id_var")):
-        raise InvalidJob("an AWS key entry needs iam_user and id_var")
-    if kind == "provider-api" and entry.get("provider") not in PROVIDERS:
-        raise InvalidJob(
-            f"provider {entry.get('provider')} is not one the worker mints through"
-        )
-    return resolved
+    refusal = entries.worker_refusal(entry, job.config)
+    if refusal is not None:
+        raise InvalidJob(refusal)
+    return entries.for_config(entry, job.config)
 
 
 #: Checks a new AWS key: (user, key id, secret) -> None, or why not.
@@ -1379,6 +1363,7 @@ def expand_incident(
     incident_id: str,
     *,
     run_id: str,
+    reported: Collection[tuple[str, str]] | None = None,
     inventory_loader: Callable[[], Mapping[str, Any]] = load_inventory,
     api_factory: Callable[[str], incident_mod.IncidentApi] = incident_mod.api,
     sender_factory: Callable[[], JobSender] = queue_sender,
@@ -1388,7 +1373,8 @@ def expand_incident(
     The run report names the incident first and each secret with what this
     run did for it. A failure for one entry is reported and the walk goes
     on; only a failure to register the list stops it, since nothing can be
-    tracked without it.
+    tracked without it. An incident that names ``reported`` (name, config)
+    pairs covers those alone.
     """
     heading = f"incident {incident_id}"
     with run_report(
@@ -1396,7 +1382,19 @@ def expand_incident(
     ) as report:
         report.count("incident", incident_id)
         inventory = inventory_loader()
-        listed = incident_mod.entries_for(inventory, worker_rotates(inventory))
+        listed = incident_mod.entries_for(
+            inventory, worker_rotates(inventory), reported
+        )
+        if reported is not None:
+            found = {(e.name, e.config) for e in listed}
+            for name, config in sorted(set(reported) - found):
+                report.issue(
+                    f"{heading}: reported secret not in the inventory",
+                    f"{name} in {config}",
+                )
+            if not listed:
+                report.note(f"{heading}: no reported secret to cover", heading)
+                return
         api = api_factory(MACHINE_NAME)
         registered = api.register(incident_id, incident_mod.registration(listed))
         known: dict[tuple[str, str], Any] = {
@@ -1444,6 +1442,7 @@ def expand_incident(
                 entry.config,
                 incident_id,
                 why=incident_mod.why_task(secret),
+                reason=registered.reason if reported is not None else None,
             )
             try:
                 api.request_task(task)
@@ -1471,7 +1470,12 @@ def process_message(body: str, *, run_id: str, **kwargs: Any) -> None:
         log.info(
             "worker: run %s expands incident %s", run_id, message.payload.incident_id
         )
-        expand_incident(message.payload.incident_id, run_id=run_id)
+        named = message.payload.reported
+        expand_incident(
+            message.payload.incident_id,
+            run_id=run_id,
+            reported=None if named is None else [(e.name, e.config) for e in named],
+        )
         return
     if isinstance(message, RotationSweepMessage):
         log.info("worker: run %s sweeps %s", run_id, message.payload.config)

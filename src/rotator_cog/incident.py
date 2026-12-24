@@ -25,12 +25,18 @@ second job, and an entry whose task was asked for gets no second ask. The
 task's key ends in the incident id, so the task manager makes no second task
 either.
 
+**Reported.** An incident that names secrets (``reported`` in its message,
+from ``rotate.py report``) covers those alone, in the same order; a name
+the inventory does not hold in that config is reported as an issue. Its
+tasks say the secret was reported and why (the reason the API holds for the
+incident) and how to switch it off.
+
 No value is ever read or written here: names, configs and tiers only.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -112,9 +118,12 @@ def held_in(entry: Mapping[str, Any]) -> list[str]:
 
 
 def entries_for(
-    inventory: Mapping[str, Any], worker_rotates: Callable[[str, str], bool]
+    inventory: Mapping[str, Any],
+    worker_rotates: Callable[[str, str], bool],
+    reported: Collection[tuple[str, str]] | None = None,
 ) -> list[Entry]:
-    """Every inventory entry in every config it is held in, in incident order.
+    """Every inventory entry in every config it is held in, in incident order;
+    only the ``reported`` (name, config) pairs when the incident names them.
 
     ``worker_rotates(name, config)`` says whether the worker would accept a
     job for it.
@@ -126,6 +135,7 @@ def entries_for(
             (int(entry.get("tier", UNTIERED)), name)
             for name, entry in secrets.items()
             if config in held_in(entry)
+            and (reported is None or (name, config) in reported)
         ]
         for tier, name in sorted(held):
             handling: Handling = "worker" if worker_rotates(name, config) else "task"
