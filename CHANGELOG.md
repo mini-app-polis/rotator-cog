@@ -1,3 +1,9 @@
+# [1.49.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.48.0...v1.49.0) (2026-12-24)
+
+### Features
+
+* **rotate:** add switch-off to stop a reported secret and prove the provider refuses it ([65e04fc](https://github.com/mini-app-polis/rotator-cog/commit/65e04fcecdb6eeb9abc98f2a44fbcd93ddfe9337))
+
 # [1.48.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.47.11...v1.48.0) (2026-12-24)
 
 ### Bug Fixes
