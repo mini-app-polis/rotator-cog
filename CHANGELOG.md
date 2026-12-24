@@ -1,3 +1,9 @@
+## [1.47.10](https://github.com/mini-app-polis/rotator-cog/compare/v1.47.9...v1.47.10) (2026-12-24)
+
+### Bug Fixes
+
+* **inventory:** rotate the Brevo key in dev too ([6ee41ea](https://github.com/mini-app-polis/rotator-cog/commit/6ee41ea8dbc0185e6e05bcfef496ac050c48ba40))
+
 ## [1.47.9](https://github.com/mini-app-polis/rotator-cog/compare/v1.47.8...v1.47.9) (2026-12-24)
 
 ### Bug Fixes
