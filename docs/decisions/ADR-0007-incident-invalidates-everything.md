@@ -13,6 +13,26 @@ Accepted
 > tasks below carry no `not-rotated` case. The decision below is otherwise
 > unchanged.
 
+> **Amended (2026-12-24).** An incident may name the secrets it covers:
+> `rotate.py report NAME [NAME ...] --reason TEXT [--config prd|dev]` asks
+> the API for an incident over those secrets alone (in every config that
+> holds them unless one is given), and the `rotation.incident` message then
+> carries `reported`. The worker expands it as below but only for those
+> (name, config) pairs, in the same order: a compromised job for each it can
+> rotate, one task for each other. The command refuses, before anything is
+> sent, a name not in the inventory, one not held in the config, and the
+> secrets rotator-cog itself needs (`entries.ROTATOR_OWN`: its machine key,
+> the owner-console key, its Railway and Turnstile tokens), since
+> invalidating those at once would cut the rotator off from finishing.
+> A reported secret's task says it was reported and why (the API holds the
+> reason), how to switch it off, what stops while it is off, what limits the
+> damage meanwhile, the rotate command and what the secret can do. The
+> switch-off comes from the entry's optional `switch_off` field (`how`:
+> pause, delete or replace; `step`; `stops`; `limits`). Reporting a secret
+> again makes no second job or task: the API names the incident that already
+> holds it, and a repeated expansion skips what is rotated or asked for. This
+> supersedes the "targeted invalidations" direction under Consequences.
+
 ## Context
 
 The rotator exists so that a breach has a defined process to execute and
@@ -84,6 +104,6 @@ The API keeps no copy of the inventory; the rotator packages it.
 - Compromised rotations cut callers off until their redeploys finish: the
   fleet is partly down while the incident runs, by design.
 - Verifying this work never runs a real incident: tests use fakes.
-- Known future direction, out of scope: targeted invalidations and
-  rotations, an incident over a chosen set of secrets rather than every
-  one. No board task tracks it.
+- Targeted invalidations (an incident over a chosen set of secrets rather
+  than every one) were out of scope here and are now `rotate.py report`
+  (see the amendment above).

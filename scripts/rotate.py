@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["miniapppolis-common-utils>=9.25.0,<10", "pyyaml>=6"]
+# dependencies = ["miniapppolis-common-utils>=9.35.0,<10", "pyyaml>=6"]
 # ///
 """Rotate the fleet's secrets and record that it happened.
 
@@ -11,6 +11,12 @@
     uv run scripts/rotate.py rotate --tier 1 --kind machine-key --reason TEXT ...
     uv run scripts/rotate.py rotate NAME --value-file PATH --reason TEXT [--config prd]
     uv run scripts/rotate.py rotate --provider PROVIDER --reason TEXT [--value-file NAME=PATH ...]
+    uv run scripts/rotate.py report NAME [NAME ...] --reason TEXT [--config prd|dev]
+
+`report` tells the API these secrets leaked, in every config that holds them
+unless one is given: the worker rotates the ones it can at once, and one task
+with the exact steps comes for each other. It prints which, and the command to
+run without waiting. Never give it a value, only why it leaked.
 
 secrets/inventory.yaml says what each secret is and how to rotate it. The
 API keeps the record: one event per rotation, written here through
@@ -78,7 +84,12 @@ from pathlib import Path
 
 import yaml
 from mini_app_polis.api import KaianoApiClient, KaianoApiError
-from mini_app_polis.api.contract import RotationEventCreate
+from mini_app_polis.api.contract import (
+    ReportedEntry,
+    RotationEventCreate,
+    RotationIncidentAccepted,
+    RotationIncidentRequest,
+)
 from pydantic import ValidationError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,6 +155,10 @@ class Record:
     def record(self, event: dict) -> None:
         """Write one event, or update the one with the same key."""
         self._client.record_rotation_event(RotationEventCreate.model_validate(event))
+
+    def report(self, request: RotationIncidentRequest) -> RotationIncidentAccepted:
+        """Start an incident over the secrets the request reports."""
+        return self._client.start_rotation_incident(request)
 
     def list(
         self, *, name: str | None = None, config=None, latest: bool = False
@@ -574,6 +589,38 @@ def cmd_rotate(args, inv) -> int:
         print(f"\n== {n}")
         status |= run_pg_roles(args, inv, n, ask=False)
     return status
+
+
+def cmd_report(args, inv) -> int:
+    """Report secrets compromised; say for each who rotates it and how to
+    run it without waiting. Refuses, before anything is sent, a name the
+    inventory does not hold in the config and one the rotator itself needs."""
+    try:
+        plan = entries.report_plan(inv, args.names, args.config)
+    except entries.ReportRefused as exc:
+        sys.exit(f"nothing was reported: {exc}")
+    request = RotationIncidentRequest(
+        mode="compromised",
+        reported=[ReportedEntry(name=n, config=c) for n, c in plan],
+        reason=args.reason,
+    )
+    accepted = record_api_for(args).report(request)
+    incidents = {(a.name, a.config): a for a in accepted.reported or []}
+    for name, config in plan:
+        answer = incidents.get((name, config))
+        incident_id = answer.incident_id if answer else accepted.incident_id
+        if answer is not None and answer.already_reported:
+            outcome = f"already reported (incident {incident_id}); nothing new is sent"
+        elif entries.worker_refusal(inv["secrets"][name], config) is None:
+            outcome = "rotated at once by the worker (a compromised job is queued)"
+        else:
+            outcome = "a task is coming with the exact steps"
+        print(f"{name} in {config}: {outcome}")
+        print(
+            "  without waiting: "
+            + entries.compromised_command(name, config, f"incident-{incident_id}")
+        )
+    return 0
 
 
 def is_database(inv, name: str) -> bool:
@@ -1477,6 +1524,21 @@ def main() -> int:
         "--provider)",
     )
 
+    prp = sub.add_parser(
+        "report",
+        help="report secrets as compromised: the worker rotates what it can at "
+        "once, a task gives the steps for the rest",
+    )
+    prp.add_argument("names", nargs="+")
+    prp.add_argument(
+        "--reason", required=True, help="how they leaked, in a sentence; never a value"
+    )
+    prp.add_argument(
+        "--config",
+        choices=entries.CONFIGS,
+        help="only this config (default: every config that holds them)",
+    )
+
     pv = sub.add_parser(
         "verify",
         help="re-run checks for rotated secrets and record the result on the "
@@ -1527,6 +1589,8 @@ def refusal(exc: KaianoApiError | ValidationError) -> str:
 def dispatch(args, inv) -> int:
     if args.cmd == "check":
         return cmd_check(args, inv)
+    if args.cmd == "report":
+        return cmd_report(args, inv)
     if not getattr(args, "dry_run", False):
         # Every other command reads or writes the record. Take the owner key
         # before anything changes, so a run without it stops here, not after
