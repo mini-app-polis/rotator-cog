@@ -35,12 +35,18 @@ def _fresh(rotate: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(rotate.OWNER_KEY_VAR, raising=False)
 
 
-@pytest.mark.parametrize("cmd", ["rotate", "pg-roles", "verify", "list"])
+@pytest.mark.parametrize("cmd", ["rotate", "pg-roles", "verify", "list", "switch-off"])
 def test_stops_before_the_command_without_the_owner_key(
     rotate: Any, monkeypatch: pytest.MonkeyPatch, cmd: str
 ) -> None:
     ran: list[str] = []
-    for fn in ("cmd_rotate", "cmd_pg_roles", "cmd_verify", "cmd_list"):
+    for fn in (
+        "cmd_rotate",
+        "cmd_pg_roles",
+        "cmd_verify",
+        "cmd_list",
+        "cmd_switch_off",
+    ):
         monkeypatch.setattr(rotate, fn, lambda *a, _fn=fn: ran.append(_fn) or 0)
     with pytest.raises(SystemExit, match=rotate.OWNER_KEY_VAR):
         rotate.dispatch(_args(cmd=cmd), {})
