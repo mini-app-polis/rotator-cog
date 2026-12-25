@@ -1,3 +1,9 @@
+# [1.50.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.49.0...v1.50.0) (2026-12-25)
+
+### Features
+
+* **secrets:** say for every secret how it is switched off, what stops and what limits the damage ([6e007e8](https://github.com/mini-app-polis/rotator-cog/commit/6e007e8e61ef212ad6cffe017f552fabbee49a1b))
+
 # [1.49.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.48.0...v1.49.0) (2026-12-24)
 
 ### Features
