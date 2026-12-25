@@ -261,7 +261,9 @@ doppler run --project owner-session --config prd -- uv run scripts/rotate.py swi
 3. It then tries the value against the provider, with the entry's `verify`
    under `doppler run` (the value is only ever an environment variable):
    - the provider answers 401 or 403: recorded as switched off and checked
-     (`refused`);
+     (`refused`). A check made with a provider's own tool (`aws`, `gcloud`)
+     gives no such status, so its entry has a `refused` command instead, which
+     passes only when the provider says the value is off;
    - the value still works: it says **STILL LIVE**, records nothing and exits
      non-zero; check the step and run it again;
    - no answer, a timeout, a 429 or a 5xx: reported as not checked, never as

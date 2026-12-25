@@ -92,6 +92,18 @@ def test_a_third_partys_switch_off_links_its_documentation() -> None:
             assert "# https://" in switch_off, f"{name}: no documentation link"
 
 
+def test_a_check_with_no_http_status_has_a_refused_command() -> None:
+    missing = [
+        name
+        for name, entry in _inventory()["secrets"].items()
+        if entry.get("verify")
+        and entry["switch_off"]["how"] != "replace"
+        and "curl " not in entry["verify"]
+        and not entry.get("refused")
+    ]
+    assert missing == [], f"checks switch-off cannot read, with no refused: {missing}"
+
+
 def test_a_password_is_only_ever_replaced() -> None:
     for name, entry in _inventory()["secrets"].items():
         if name.endswith("_PASSWORD"):
