@@ -203,6 +203,32 @@ names each reader takes. A Railway service also declares the name in its
 referenced, the reader starts without the value, and a machine key logs
 `[identity] <machine> has no <NAME>; it cannot authenticate` at startup.
 
+Every entry says how it is switched off (`switch_off`: `how`, `step`,
+`stops`, `limits`), and a unit test fails for one that does not. Take the step
+from the provider's current documentation and link it in a comment above the
+step; say in the step what the documentation does not confirm. Use `pause`
+wherever the provider offers one, `delete` when it does not, and `replace`
+when the old value stops only with a new one (a database password always).
+
+### Switching a secret off
+
+Some secrets are switched off with a command, the rest only by a click in the
+provider's console, so in an incident someone has to be signed in there. By
+the entry's `provider`:
+
+- **A command:** the AWS keys (`aws iam update-access-key`), `google`
+  (`gcloud`; its console cannot do it), `doppler`
+  (`doppler configs tokens revoke`), and the `discord` webhooks (a `DELETE` to
+  their own URL). Everything our own API accepts (the machine keys, the
+  generated secrets) and the database passwords have no off switch:
+  `rotate.py rotate --compromised` replaces them.
+- **A click only:** `acoustid`, `anthropic`, `asana`, `brevo`, `clerk`,
+  `cloudflare`, the `discord` bot token, `github`, `healthchecks`, `openai`,
+  `railway` (its tokens), `sentry`, `spotify`, `stripe`,
+  `swingstation`, `tidal` and `youcanbookme`. Some have an API that could do
+  it, with a stronger credential than the fleet holds.
+- **The worker:** `cloudflare-turnstile`, replaced as soon as it is reported.
+
 ## Compromise runbook
 
 When one or a few secrets leak, report them with one command:
@@ -244,7 +270,7 @@ doppler run --project owner-session --config prd -- uv run scripts/rotate.py swi
      once the provider answers;
    - the entry has no automatic check: recorded as switched off, not checked,
      on your word (`unchecked`).
-4. A secret that can only be replaced (no `switch_off`, or `how: replace`) is
+4. A secret that can only be replaced (`how: replace`) is
    refused with its `rotate --compromised` command. Switching off is always
    your click or command; the worker never does it. It never counts as
    rotated: replace the value as usual afterwards.

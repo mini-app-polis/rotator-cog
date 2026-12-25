@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
@@ -68,17 +69,45 @@ def test_a_per_config_redeploy_names_only_configs_the_entry_is_held_in() -> None
             assert all(isinstance(v, list) for v in redeploy.values()), name
 
 
-def test_a_switch_off_is_pause_delete_or_replace_with_every_field() -> None:
-    found = {
-        name: entry["switch_off"]
-        for name, entry in _inventory()["secrets"].items()
-        if "switch_off" in entry
-    }
-    assert "BREVO_API_KEY" in found
-    for name, off in found.items():
+def test_every_secret_says_how_it_is_switched_off_with_every_field() -> None:
+    secrets = _inventory()["secrets"]
+    missing = [name for name, entry in secrets.items() if not entry.get("switch_off")]
+    assert missing == [], f"entries without a switch_off: {missing}"
+    for name, entry in secrets.items():
+        off = entry["switch_off"]
         assert set(off) == {"how", "step", "stops", "limits"}, name
         assert off["how"] in ("pause", "delete", "replace"), name
         assert all(isinstance(v, str) and v.strip() for v in off.values()), name
+
+
+def test_a_third_partys_switch_off_links_its_documentation() -> None:
+    blocks = re.split(r"^  (?=[A-Z][A-Z0-9_]+:)", INVENTORY.read_text(), flags=re.M)
+    text = {b.partition(":")[0]: b for b in blocks[1:]}
+    for name, entry in _inventory()["secrets"].items():
+        third_party = entry.get("provider") not in (None, "song-logger")
+        if entry["kind"] == "aws-access-key" or third_party:
+            if name.startswith("POSTGRES_"):
+                continue  # A password in our own database: no provider's step.
+            switch_off = text[name].partition("switch_off:")[2]
+            assert "# https://" in switch_off, f"{name}: no documentation link"
+
+
+def test_a_password_is_only_ever_replaced() -> None:
+    for name, entry in _inventory()["secrets"].items():
+        if name.endswith("_PASSWORD"):
+            assert entry["switch_off"]["how"] == "replace", name
+
+
+def test_the_readme_says_how_every_provider_is_switched_off() -> None:
+    readme = (ROOT / "secrets" / "README.md").read_text()
+    section = readme.partition("### Switching a secret off")[2].partition("\n## ")[0]
+    names = {
+        entry["provider"]
+        for entry in _inventory()["secrets"].values()
+        if entry.get("provider") not in (None, "song-logger")
+    }
+    missing = [p for p in sorted(names) if f"`{p}`" not in section]
+    assert missing == [], f"providers the README does not name: {missing}"
 
 
 def test_every_mint_is_a_manual_secret_with_a_valid_spec() -> None:
