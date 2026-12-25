@@ -1,3 +1,9 @@
+## [1.50.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.50.0...v1.50.1) (2026-12-25)
+
+### Bug Fixes
+
+* **secrets:** record a Google or AWS key as switched off, and list Railway's development token ([0bf72ce](https://github.com/mini-app-polis/rotator-cog/commit/0bf72ce7eb6d54dcc409cc6df574945e60c3dd66))
+
 # [1.50.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.49.0...v1.50.0) (2026-12-25)
 
 ### Features
