@@ -164,6 +164,43 @@ def test_no_answer_a_timeout_a_429_or_a_5xx_is_not_checked_never_off(
     assert world.record.marked == []
 
 
+def _with_refused() -> dict:
+    checked: dict = INVENTORY["secrets"]["CHECKED_KEY"]  # type: ignore[index]
+    entry = {**checked, "verify": "tool check", "refused": "tool refused"}
+    return {**INVENTORY, "secrets": {"CHECKED_KEY": entry}}
+
+
+@pytest.mark.parametrize(
+    ("given", "code", "marked", "asked"),
+    [
+        # The provider says it is off.
+        ({"tool check": (1, None), "tool refused": (0, None)}, 0, True, 2),
+        # No answer to either: never off.
+        ({"tool check": (1, None), "tool refused": (1, None)}, 1, False, 2),
+        # It still works, so the second is not asked.
+        ({"tool check": (0, None)}, 1, False, 1),
+    ],
+)
+def test_a_check_with_no_status_asks_for_the_providers_own_answer(
+    rotate: Any,
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    given: dict,
+    code: int,
+    marked: bool,
+    asked: int,
+) -> None:
+    def answer(project: str, config: str, command: str) -> tuple:
+        world.probed.append(command)
+        return given[command]
+
+    monkeypatch.setattr(rotate, "probe", answer)
+    assert rotate.cmd_switch_off(args("CHECKED_KEY"), _with_refused()) == code
+    assert len(world.probed) == asked
+    expected = [(INCIDENT, "CHECKED_KEY", "prd", "refused")] if marked else []
+    assert world.record.marked == expected
+
+
 def test_an_unreachable_provider_prints_what_limits_the_damage(
     rotate: Any, world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
 ) -> None:

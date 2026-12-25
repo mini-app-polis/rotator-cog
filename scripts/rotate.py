@@ -568,8 +568,10 @@ def cmd_switch_off(args, inv) -> int:
 
     Prints what stops and the exact step, opens the provider's page and waits
     for the person, then tries the value against the provider. Only a 401 or
-    403 is recorded (``refused``); a value that still works records nothing
-    and fails the command; no answer, a timeout, a 429 or a 5xx is not checked.
+    403, or the provider's own answer that it is off to the entry's
+    ``refused`` command when its check gives no HTTP status, is recorded
+    (``refused``); a value that still works records nothing and fails the
+    command; no answer, a timeout, a 429 or a 5xx is not checked.
     An entry with no automatic check is recorded ``unchecked``, on the
     person's word. The value reaches the check only as an environment variable
     under ``doppler run``.
@@ -610,9 +612,15 @@ def cmd_switch_off(args, inv) -> int:
 
     code, status = probe(inv["doppler_project"], cfg, command)
     outcome = entries.classify_probe(code, status)
+    answer = f"HTTP {status}"
+    if outcome == entries.NOT_CHECKED and e.get("refused"):
+        # The check gave no HTTP status: ask for the provider's own answer.
+        code, _ = probe(inv["doppler_project"], cfg, e["refused"])
+        if code == 0:
+            outcome, answer = entries.REFUSED, "its own answer"
     if outcome == entries.REFUSED:
         api.switched_off(leak.incident_id, name, cfg, "refused")
-        print(f"{name}: switched off; the provider refuses it (HTTP {status})")
+        print(f"{name}: switched off; the provider refuses it ({answer})")
         return 0
     if outcome == entries.LIVE:
         print(f"{name}: STILL LIVE: the provider accepts the value; nothing recorded")
