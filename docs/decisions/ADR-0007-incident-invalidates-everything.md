@@ -27,7 +27,7 @@ Accepted
 > A reported secret's task says it was reported and why (the API holds the
 > reason), how to switch it off, what stops while it is off, what limits the
 > damage meanwhile, the rotate command and what the secret can do. The
-> switch-off comes from the entry's optional `switch_off` field (`how`:
+> switch-off comes from the entry's `switch_off` field (`how`:
 > pause, delete or replace; `step`; `stops`; `limits`). Reporting a secret
 > again makes no second job or task: the API names the incident that already
 > holds it, and a repeated expansion skips what is rotated or asked for. This

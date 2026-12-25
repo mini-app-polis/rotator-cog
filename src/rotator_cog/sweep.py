@@ -656,6 +656,13 @@ def switch_off_lines(entry: Mapping[str, Any]) -> list[str]:
             "(the command below).",
             "",
         ]
+    if off["how"] == "replace":
+        return [
+            f"It cannot be switched off, only replaced: {off['step']}",
+            f"What stops until it is replaced: {off['stops']}",
+            f"What limits the damage meanwhile: {off['limits']}",
+            "",
+        ]
     return [
         f"Switch it off now ({off['how']}): {off['step']}",
         f"What stops while it is off: {off['stops']}",

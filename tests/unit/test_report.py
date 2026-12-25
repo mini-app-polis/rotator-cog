@@ -370,6 +370,20 @@ def test_a_secret_with_no_switch_off_says_to_rotate_now(posted: list[tuple]) -> 
     assert "--config dev" in (task.draft.body or "")
 
 
+def test_a_secret_that_can_only_be_replaced_says_so() -> None:
+    entry = {
+        **INVENTORY["secrets"]["GITHUB_DASHBOARD_TOKEN"],
+        "switch_off": {**SWITCH_OFF, "how": "replace"},
+    }
+    task = worker.sweep_mod.incident_task_for(
+        "GITHUB_DASHBOARD_TOKEN", entry, "prd", INCIDENT, why="why", reason=REASON
+    )
+    body = task.draft.body or ""
+    assert f"only replaced: {SWITCH_OFF['step']}" in body
+    assert f"What stops until it is replaced: {SWITCH_OFF['stops']}" in body
+    assert "Switch it off now" not in body
+
+
 def test_a_full_incident_task_is_unchanged(posted: list[tuple]) -> None:
     entry = INVENTORY["secrets"]["GITHUB_DASHBOARD_TOKEN"]
     task = worker.sweep_mod.incident_task_for(
