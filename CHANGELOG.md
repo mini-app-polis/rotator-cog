@@ -1,3 +1,9 @@
+# [1.51.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.50.2...v1.51.0) (2026-12-30)
+
+### Features
+
+* **inventory:** add the Healthchecks.io ping key ([4d0e96a](https://github.com/mini-app-polis/rotator-cog/commit/4d0e96aaf1dce738e534eb19577cdb5c5bf3a7be))
+
 ## [1.50.2](https://github.com/mini-app-polis/rotator-cog/compare/v1.50.1...v1.50.2) (2026-12-28)
 
 ### Bug Fixes
