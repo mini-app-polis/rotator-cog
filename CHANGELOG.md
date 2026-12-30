@@ -1,3 +1,9 @@
+# [1.52.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.51.0...v1.52.0) (2026-12-30)
+
+### Features
+
+* **inventory:** give each API its own queue key per environment ([1d8b7cc](https://github.com/mini-app-polis/rotator-cog/commit/1d8b7ccfa9ced00c2dc02abb79aed8ab4afc72ea))
+
 # [1.51.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.50.2...v1.51.0) (2026-12-30)
 
 ### Features
