@@ -298,7 +298,7 @@ Work tier by tier. Rotate each tier with
    this is done.
 1. **Identity, data, infrastructure.** This covers the Clerk secret key,
    both Postgres passwords (`rotate.py pg-roles`, which has Railway regenerate the superuser; never a hand edit),
-   the four AWS keys, the Google service-account keys, Brevo, and every
+   the AWS keys, the Google service-account keys, Brevo, and every
    machine key.
 2. **Money and third parties.** This covers the model API keys, Asana,
    Spotify, Turnstile and the webhook secrets. Rotate the Spotify client
@@ -310,8 +310,8 @@ Work tier by tier. Rotate each tier with
 Then check for misuse, back to the start of the month before the
 disclosure:
 
-- **AWS:** CloudTrail events for the IAM users `evaluator-producer`,
-  `db-backup-writer`, `db-backup-reader` and `db-poller`. For the reader,
+- **AWS:** CloudTrail events for the IAM users the inventory names
+  (`iam_user`, one per config where it is a mapping). For `db-backup-reader`,
   look for `GetObject` on the backup bucket in particular.
 - **GitHub:** the audit log of both orgs (pushes, new deploy keys, new
   PATs, workflow changes), and the security log of each token's owner.

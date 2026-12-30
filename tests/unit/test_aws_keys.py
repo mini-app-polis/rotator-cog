@@ -191,6 +191,36 @@ def test_an_aws_key_entry_must_name_its_user_and_id_variable() -> None:
     assert worker.validate(job, INVENTORY)["iam_user"] == "db-poller"
 
 
+PER_CONFIG = {
+    **ENTRY,
+    "configs": ["prd", "dev"],
+    "iam_user": {"prd": "producer-prd", "dev": "producer-dev"},
+}
+
+
+@pytest.mark.parametrize("config", ["prd", "dev"])
+def test_a_key_with_a_user_per_config_rotates_that_configs_user(config: str) -> None:
+    job = RotationRequest(name=NAME, config=config, mode="routine")  # type: ignore[arg-type]
+    entry = worker.validate(job, {"secrets": {NAME: PER_CONFIG}})
+    assert entry["iam_user"] == f"producer-{config}"
+
+
+def test_a_config_its_users_leave_out_is_refused() -> None:
+    entry = {**PER_CONFIG, "iam_user": {"prd": "producer-prd"}}
+    job = RotationRequest(name=NAME, config="dev", mode="routine")
+    with pytest.raises(worker.InvalidJob, match="iam_user and id_var"):
+        worker.validate(job, {"secrets": {NAME: entry}})
+
+
+def test_a_user_with_no_key_yet_is_given_its_first() -> None:
+    iam, fake = FakeIam([]), _fake()
+    _, report = _run(iam, fake)
+    assert iam.keys == {NEW_ID: "Active"}
+    assert not [c for c in iam.calls if c[0] == "delete"]
+    assert fake.secrets == {NAME: NEW_SECRET, ID_VAR: NEW_ID}
+    assert report == [("updated", "rotated", f"{NAME} in prd (key …2222)")]
+
+
 # -- the check ------------------------------------------------------------------
 
 

@@ -9,6 +9,9 @@ config to list says which services consume it in each config, for a
 secret whose consumers are not deployed everywhere: a config the mapping
 leaves out has no consumers there.
 
+An AWS key's ``iam_user`` is one name, or a mapping from config to name for
+a key that belongs to a different IAM user in each config.
+
 Standard library only, so ``scripts/rotate.py`` can import it.
 """
 
@@ -125,7 +128,9 @@ def worker_refusal(entry: Mapping[str, Any], config: str) -> str | None:
     redeploy = redeploy_for(entry, config)
     if kind == "machine-key" and ACCEPTING_SERVICE not in redeploy:
         return f"{ACCEPTING_SERVICE} is not in its redeploy list"
-    if kind == "aws-access-key" and not (entry.get("iam_user") and entry.get("id_var")):
+    if kind == "aws-access-key" and not (
+        iam_user_for(entry, config) and entry.get("id_var")
+    ):
         return "an AWS key entry needs iam_user and id_var"
     if kind == "provider-api" and entry.get("provider") not in PROVIDERS:
         return f"provider {entry.get('provider')} is not one the worker mints through"
@@ -143,6 +148,15 @@ def redeploy_for(entry: Mapping[str, Any], config: str) -> list[str]:
     if isinstance(services, Mapping):
         return list(services.get(config) or [])
     return list(services)
+
+
+def iam_user_for(entry: Mapping[str, Any], config: str) -> str | None:
+    """The IAM user whose access key ``entry`` is in ``config``, or None when
+    the entry names none for it."""
+    user = entry.get("iam_user")
+    if isinstance(user, Mapping):
+        user = user.get(config)
+    return str(user) if user else None
 
 
 def held_in(entry: Mapping[str, Any], config: str) -> bool:
@@ -207,5 +221,9 @@ def report_plan(
 
 
 def for_config(entry: Mapping[str, Any], config: str) -> dict[str, Any]:
-    """A copy of ``entry`` whose ``redeploy`` is the list for ``config``."""
-    return {**entry, "redeploy": redeploy_for(entry, config)}
+    """A copy of ``entry`` whose ``redeploy`` is the list for ``config``, and
+    whose ``iam_user``, when it names one, is the user for ``config``."""
+    seen = {**entry, "redeploy": redeploy_for(entry, config)}
+    if "iam_user" in entry:
+        seen["iam_user"] = iam_user_for(entry, config)
+    return seen
