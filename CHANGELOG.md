@@ -1,3 +1,9 @@
+## [1.52.1](https://github.com/mini-app-polis/rotator-cog/compare/v1.52.0...v1.52.1) (2026-12-30)
+
+### Bug Fixes
+
+* **railway:** redeploy a service that is asleep while idle ([4a7b4f8](https://github.com/mini-app-polis/rotator-cog/commit/4a7b4f89cd94243d7e87eda3e6c5953015428ae8))
+
 # [1.52.0](https://github.com/mini-app-polis/rotator-cog/compare/v1.51.0...v1.52.0) (2026-12-30)
 
 ### Features
