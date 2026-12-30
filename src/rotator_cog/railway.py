@@ -235,7 +235,11 @@ class Railway:
             self._sleep(POLL_SECONDS)
 
     def redeploy(self, service_id: str) -> str:
-        """Redeploy the last successful deployment's image. The new deployment's id."""
+        """Redeploy the last successful deployment's image. The new deployment's id.
+
+        One that Railway has put to sleep while idle succeeded too: its status
+        is SLEEPING until a request wakes it.
+        """
         edges = self._call(
             "find the last successful deployment",
             LAST_SUCCESS,
@@ -244,7 +248,7 @@ class Railway:
                     "projectId": self.project_id,
                     "environmentId": self.environment_id,
                     "serviceId": service_id,
-                    "status": {"in": ["SUCCESS"]},
+                    "status": {"in": sorted(DONE)},
                 }
             },
         )["deployments"]["edges"]

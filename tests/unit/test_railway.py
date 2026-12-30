@@ -32,6 +32,7 @@ class FakeApi:
         self.variables: list[dict[str, str]] = [{"KEY": VALUE}]
         self.statuses: dict[str, list[str]] = {}
         self.successful: list[str] = ["dep-1"]
+        self.last_status = "SUCCESS"
         self.errors: dict[str, str] = {}
         self.requests: list[dict[str, Any]] = []
 
@@ -59,7 +60,12 @@ class FakeApi:
             )
             data = {"variables": held}
         elif "deployments(" in query:
-            edges = [{"node": {"id": i, "status": "SUCCESS"}} for i in self.successful]
+            wanted = variables["input"]["status"]["in"]
+            edges = [
+                {"node": {"id": i, "status": self.last_status}}
+                for i in self.successful
+                if self.last_status in wanted
+            ]
             data = {"deployments": {"edges": edges}}
         elif "deploymentRedeploy" in query:
             data = {"deploymentRedeploy": {"id": f"new-{variables['id']}"}}
@@ -126,9 +132,21 @@ def test_variable_names_list_references_even_when_empty() -> None:
 def test_a_redeploy_reuses_the_last_successful_deployments_image() -> None:
     api = FakeApi()
     assert api.client().redeploy("s-1") == "new-dep-1"
-    listed, redeployed = api.requests[-2:]
-    assert listed["variables"]["input"]["status"] == {"in": ["SUCCESS"]}
-    assert "usePreviousImageTag: true" in redeployed["query"]
+    assert "usePreviousImageTag: true" in api.requests[-1]["query"]
+
+
+def test_a_service_asleep_while_idle_is_redeployed() -> None:
+    api = FakeApi()
+    api.last_status = "SLEEPING"
+    assert api.client().redeploy("s-1") == "new-dep-1"
+
+
+@pytest.mark.parametrize("status", sorted(railway.FAILED))
+def test_a_deployment_that_never_ran_is_not_redeployed(status: str) -> None:
+    api = FakeApi()
+    api.last_status = status
+    with pytest.raises(railway.RailwayError, match="no successful deployment"):
+        api.client().redeploy("s-1")
 
 
 def test_a_service_with_nothing_to_redeploy_is_an_error() -> None:
