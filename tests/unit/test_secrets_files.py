@@ -69,6 +69,20 @@ def test_a_per_config_redeploy_names_only_configs_the_entry_is_held_in() -> None
             assert all(isinstance(v, list) for v in redeploy.values()), name
 
 
+def test_every_aws_key_names_its_own_user_in_every_config_it_is_held_in() -> None:
+    users: list[str] = []
+    for name, entry in _inventory()["secrets"].items():
+        if entry["kind"] != "aws-access-key":
+            continue
+        held = entry.get("configs", ["prd"])
+        if isinstance(entry["iam_user"], dict):
+            assert set(entry["iam_user"]) == set(held), name
+        found = [entries.iam_user_for(entry, config) for config in held]
+        assert all(found), name
+        users += [str(user) for user in found]
+    assert len(users) == len(set(users)), "two keys share an IAM user"
+
+
 def test_every_secret_says_how_it_is_switched_off_with_every_field() -> None:
     secrets = _inventory()["secrets"]
     missing = [name for name, entry in secrets.items() if not entry.get("switch_off")]
